@@ -28,6 +28,8 @@ public final class DefinitionParser {
             "limits", "skills");
     /** Prompt fragment appended to the prompt of an agent with skills, before LangChain4j's list of them. */
     static final String SKILLS_PREAMBLE = "skills-preamble";
+    /** Prompt fragment appended to every specialist's prompt: how to write the {@code specialist-response-v1}. */
+    static final String SPECIALIST_RESPONSE = "specialist-response";
     static final Set<String> TOOLS_KEYS = Set.of("include", "exclude", "search");
     static final Set<String> CRITERION_KEYS = Set.of("domain", "tags", "name");
     static final Set<String> LIMITS_KEYS = Set.of("maxToolCalls");
@@ -91,6 +93,10 @@ public final class DefinitionParser {
         }
         String prompt = rawPrompt == null ? "" : includes.resolve(rawPrompt, origin);
         List<String> skills = skills(f.get("skills"), origin);
+        if (type == AgentType.SPECIALIST) {
+            // the envelope's wording is in a prompt file (framework default, host may override)
+            prompt = prompt.strip() + "\n\n" + includes.resolve("{{include: " + SPECIALIST_RESPONSE + "}}", origin);
+        }
         if (!skills.isEmpty()) {
             // how to use skills is wording, so it lives in a prompt file (framework default, host may override)
             prompt = prompt.strip() + "\n\n" + includes.resolve("{{include: " + SKILLS_PREAMBLE + "}}", origin);

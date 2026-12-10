@@ -15,7 +15,8 @@ class DefinitionParserTest {
             new DefinitionParser(new PromptIncludes(name -> Optional.ofNullable(Map.of(
                     "no-data", "Live data is not connected.",
                     "outer", "outer {{include: no-data}}",
-                    "skills-preamble", "SKILLS PREAMBLE").get(name))));
+                    "skills-preamble", "SKILLS PREAMBLE",
+                    "specialist-response", "ENVELOPE RULES").get(name))));
 
     @Test
     void parsesMarkdownFrontMatterAndBody() {
@@ -45,7 +46,7 @@ class DefinitionParserTest {
         assertThat(d.systemPrompt())
                 .startsWith("# Role")
                 .contains("You are the Project specialist.")
-                .endsWith("Live data is not connected.");
+                .endsWith("Live data is not connected.\n\nENVELOPE RULES"); // every specialist gets the envelope rules
         assertThat(d.origin()).isEqualTo("classpath:/agents/project-specialist.md");
     }
 
@@ -60,7 +61,7 @@ class DefinitionParserTest {
 
         assertThat(d.id()).isEqualTo("time-specialist");
         assertThat(d.model()).isEqualTo("fast");
-        assertThat(d.systemPrompt()).isEqualTo("You are the Time specialist. outer Live data is not connected.");
+        assertThat(d.systemPrompt()).isEqualTo("You are the Time specialist. outer Live data is not connected.\n\nENVELOPE RULES");
     }
 
     @Test
@@ -186,7 +187,7 @@ class DefinitionParserTest {
     void parsesSkillsAndAppendsTheSkillsPreamble() {
         AgentDefinition d = parse("skills: [alpha-rules, beta-rules, alpha-rules]");
         assertThat(d.skills()).containsExactly("alpha-rules", "beta-rules");
-        assertThat(d.systemPrompt()).isEqualTo("Body.\n\nSKILLS PREAMBLE");
+        assertThat(d.systemPrompt()).isEqualTo("Body.\n\nENVELOPE RULES\n\nSKILLS PREAMBLE");
 
         assertThat(parse("skills: alpha-rules").skills()).containsExactly("alpha-rules");
         assertThat(parse("model: default").skills()).isEmpty();

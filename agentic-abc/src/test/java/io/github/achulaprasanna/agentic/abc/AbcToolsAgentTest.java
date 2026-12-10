@@ -86,7 +86,7 @@ class AbcToolsAgentTest {
                 ScriptedChatModel.toolCall("abc_search_projects",
                         "{\"limit\": 2, \"cursor\": \"" + PageRequest.cursorAt(2) + "\"}"),
                 ScriptedChatModel.toolCall("abc_get_project_health", "{\"projectId\": \"30123\"}"),
-                AiMessage.from("Apollo (30123) is RED: integration testing is behind."));
+                ScriptedChatModel.envelope("complete", "Apollo (30123) is RED: integration testing is behind."));
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class)
                 .chat(TestUsers.request("c1"), "What's the health of project Apollo?");
@@ -110,7 +110,7 @@ class AbcToolsAgentTest {
                 {"agentName": "done", "arguments": {"response": "Project 999 was not found."}}""");
         model("fast").specialist(
                 ScriptedChatModel.toolCall("abc_get_project_health", "{\"projectId\": \"999\"}"),
-                AiMessage.from("There is no project 999."));
+                ScriptedChatModel.envelope("complete", "There is no project 999."));
 
         ctx.getBean(AgenticAssistant.class).chat(TestUsers.request("c1"), "How is project 999?");
 

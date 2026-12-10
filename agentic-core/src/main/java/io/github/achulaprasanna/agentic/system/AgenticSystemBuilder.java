@@ -8,7 +8,14 @@ import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
+import io.github.achulaprasanna.agentic.response.SpecialistResponse;
+import io.github.achulaprasanna.agentic.response.SpecialistResponseGuardrail;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
+import dev.langchain4j.agentic.agent.ErrorContext;
+import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
+import dev.langchain4j.guardrail.OutputGuardrailException;
+import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import io.github.achulaprasanna.agentic.tool.AgentToolProvider;
 import io.github.achulaprasanna.agentic.tool.CatalogTool;
 import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
@@ -50,12 +57,14 @@ public class AgenticSystemBuilder {
     private final ToolSettings toolSettings;
     private final TokenCountEstimator tokenEstimator;
     private final SkillLibrary skills;
+    private final EnvelopeSettings envelope;
 
     /**
      * @param customAgents   {@link CustomAgent} beans keyed by bean name
      * @param tools          the tools specialists may select
      * @param tokenEstimator used to measure tool results against their cap
      * @param skills         the skills specialists may list
+     * @param envelope       size cap and repair retries of specialist envelopes
      */
     public AgenticSystemBuilder(
             ModelRegistry models,
@@ -64,7 +73,8 @@ public class AgenticSystemBuilder {
             ToolCatalog tools,
             ToolSettings toolSettings,
             TokenCountEstimator tokenEstimator,
-            SkillLibrary skills) {
+            SkillLibrary skills,
+            EnvelopeSettings envelope) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
@@ -72,6 +82,7 @@ public class AgenticSystemBuilder {
         this.toolSettings = toolSettings;
         this.tokenEstimator = tokenEstimator;
         this.skills = skills;
+        this.envelope = envelope;
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -111,6 +122,9 @@ public class AgenticSystemBuilder {
                 // supervisor itself writes the final user-facing answer (LAST would return the last sub-agent's).
                 .responseStrategy(SupervisorResponseStrategy.SUMMARY)
                 .maxAgentsInvocations(limits.maxIterations())
+                // a specialist whose envelope stayed invalid after its repairs answers status=error, so the
+                // supervisor can tell the user instead of the whole turn failing
+                .errorHandler(context -> recoverFromInvalidEnvelope(context, recorder))
                 .subAgents(subAgents)
                 .listener(recorder);
         if (supervisorDef.description() != null) {
@@ -120,6 +134,21 @@ public class AgenticSystemBuilder {
             builder.outputKey(supervisorDef.outputKey());
         }
         return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder, toolBindingReport(subDefs));
+    }
+
+    static ErrorRecoveryResult recoverFromInvalidEnvelope(ErrorContext context, InvocationRecorder recorder) {
+        for (Throwable t = context.exception(); t != null; t = t.getCause()) {
+            if (t instanceof OutputGuardrailException e) {
+                LOG.warn("Agent '{}' gave no valid {} after its repairs: {}", context.agentName(),
+                        SpecialistResponse.VERSION, e.getMessage());
+                SpecialistResponse error = SpecialistResponse.error(
+                        "The specialist's answer could not be read, so this part of the request has no answer.");
+                Object memoryId = context.agenticScope() == null ? null : context.agenticScope().memoryId();
+                recorder.recordResult(memoryId, context.agentName(), error);
+                return ErrorRecoveryResult.result(error);
+            }
+        }
+        return ErrorRecoveryResult.throwException();
     }
 
     /** Logs, and returns for health reporting, which tools each selection matches right now. */
@@ -170,7 +199,13 @@ public class AgenticSystemBuilder {
                 .systemMessage(systemPrompt)
                 .userMessage("{{" + TASK_KEY + "}}")
                 .inputs(TASK_ARGUMENT)
-                .returnType(String.class);
+                // specialist-response-v1: a JSON schema for models declaring structured output, otherwise
+                // LangChain4j's format instructions; either way checked and repaired by the guardrail
+                .returnType(SpecialistResponse.class)
+                .outputGuardrails(new SpecialistResponseGuardrail(envelope.maxTokens(), tokenEstimator))
+                // LangChain4j counts the first reply too: 1 + repairs validations in total
+                .outputGuardrailsConfig(
+                        OutputGuardrailsConfig.builder().maxRetries(envelope.repairRetries() + 1).build());
         if (d.outputKey() != null) {
             b.outputKey(d.outputKey());
         }

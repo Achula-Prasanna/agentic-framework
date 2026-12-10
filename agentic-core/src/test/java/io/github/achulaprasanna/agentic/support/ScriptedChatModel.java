@@ -11,7 +11,10 @@ import dev.langchain4j.model.chat.response.ChatResponse;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import dev.langchain4j.model.chat.Capability;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -29,10 +32,33 @@ public class ScriptedChatModel implements ChatModel {
     private final Deque<String> plannerScript = new ArrayDeque<>();
     private final Deque<AiMessage> specialistScript = new ArrayDeque<>();
     private static final AtomicInteger TOOL_CALL_IDS = new AtomicInteger();
+    private static final tools.jackson.databind.ObjectMapper JSON = tools.jackson.databind.json.JsonMapper.builder().build();
     private final List<ChatRequest> requests = new ArrayList<>();
 
+    private final Set<Capability> capabilities;
+
     public ScriptedChatModel(String name) {
+        this(name, false);
+    }
+
+    /** @param structuredOutput declare RESPONSE_FORMAT_JSON_SCHEMA, as a model profile with structuredOutput does */
+    public ScriptedChatModel(String name, boolean structuredOutput) {
         this.name = name;
+        this.capabilities = structuredOutput ? Set.of(Capability.RESPONSE_FORMAT_JSON_SCHEMA) : Set.of();
+    }
+
+    @Override
+    public Set<Capability> supportedCapabilities() {
+        return capabilities;
+    }
+
+    /** A specialist reply: a {@code specialist-response-v1} envelope with this status and answer. */
+    public static AiMessage envelope(String status, String answer) {
+        return AiMessage.from(envelopeJson(status, answer));
+    }
+
+    static String envelopeJson(String status, String answer) {
+        return JSON.writeValueAsString(Map.of("status", status, "answer", answer));
     }
 
     public synchronized ScriptedChatModel plan(String... jsonInvocations) {
@@ -79,9 +105,15 @@ public class ScriptedChatModel implements ChatModel {
             return ChatResponse.builder().aiMessage(specialistScript.poll()).build();
         } else {
             String firstLine = system.lines().findFirst().orElse("");
-            reply = "[" + firstLine + "] handled: " + lastUserText(request.messages());
+            reply = envelopeJson("complete", "[" + firstLine + "] handled: " + task(lastUserText(request.messages())));
         }
         return ChatResponse.builder().aiMessage(AiMessage.from(reply)).build();
+    }
+
+    /** The task without the JSON format instructions LangChain4j appends for models without structured output. */
+    static String task(String userText) {
+        int instructions = userText.indexOf("\nYou must answer strictly");
+        return (instructions < 0 ? userText : userText.substring(0, instructions)).strip();
     }
 
     static String systemText(List<ChatMessage> messages) {

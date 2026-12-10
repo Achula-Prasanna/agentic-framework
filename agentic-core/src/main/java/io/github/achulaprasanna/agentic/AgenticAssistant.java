@@ -4,6 +4,7 @@ import io.github.achulaprasanna.agentic.context.RequestContext;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import java.util.Map;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -41,6 +42,20 @@ public class AgenticAssistant implements AutoCloseable {
     }
 
     /**
+     * When the supervisor stops at its invocation limit, LangChain4j returns the last sub-agent output, i.e. an
+     * envelope's JSON. The user gets that envelope's {@code answer} instead. Exact match only: no interpretation.
+     */
+    static String userFacing(String answer, List<SpecialistResult> results) {
+        if (!results.isEmpty()) {
+            SpecialistResult last = results.get(results.size() - 1);
+            if (last.response().toString().equals(answer)) {
+                return last.response().answer();
+            }
+        }
+        return answer;
+    }
+
+    /**
      * Runs one chat turn.
      *
      * @param context     who is asking, in which conversation, from which page
@@ -58,14 +73,16 @@ public class AgenticAssistant implements AutoCloseable {
                     () -> system.supervisor().chat(conversationId, userMessage, context));
             try {
                 String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
-                return new AssistantReply(answer, system.recorder().drain(conversationId));
+                List<SpecialistResult> results = system.recorder().drainResults(conversationId);
+                return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId),
+                        results);
             } catch (TimeoutException e) {
                 call.cancel(true);
-                system.recorder().drain(conversationId);
+                system.recorder().reset(conversationId);
                 throw new AgenticException("no answer within " + limits.timeout() + " (conversation "
                         + conversationId + ")", e);
             } catch (ExecutionException e) {
-                system.recorder().drain(conversationId);
+                system.recorder().reset(conversationId);
                 Throwable cause = e.getCause();
                 if (cause instanceof RuntimeException re) {
                     throw re;

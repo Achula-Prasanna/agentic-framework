@@ -18,7 +18,7 @@ public class ScriptedModelProvider implements ModelProvider {
 
     @Override
     public ChatModel create(ModelProfile profile) {
-        return model(profile.name());
+        return models.computeIfAbsent(profile.name(), n -> new ScriptedChatModel(n, profile.structuredOutput()));
     }
 
     public ScriptedChatModel model(String profileName) {

@@ -110,7 +110,13 @@ You are the Budget specialist ...
 - At startup the framework fails fast if a required field is missing, an id is duplicated, a model profile is
   unknown, there isn't exactly one supervisor, or a handler bean is missing. Every error message names the file.
 
-Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction.
+Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction, and
+replies with a `specialist-response-v1` JSON envelope (`status`, `answer`, `entities`, `evidence`, `assumptions`,
+`confidence`, `missingInfo`). The framework adds the envelope instructions to every specialist prompt, checks the
+shape, sends an invalid or oversized envelope back for repair (`agentic.envelope.repair-retries`, default 2;
+`agentic.envelope.max-tokens`, default 800), and gives the supervisor `status=error` if it stays invalid.
+`AssistantReply.specialistResults()` returns the envelopes. Set `structuredOutput: true` on a model profile whose
+server supports JSON-schema response formats; otherwise the JSON is requested in the prompt.
 
 ## ABC read tools and the mock gateway (Phase 2)
 

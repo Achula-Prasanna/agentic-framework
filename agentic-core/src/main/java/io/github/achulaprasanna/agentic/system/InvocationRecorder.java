@@ -1,5 +1,8 @@
 package io.github.achulaprasanna.agentic.system;
 
+import io.github.achulaprasanna.agentic.SpecialistResult;
+import io.github.achulaprasanna.agentic.response.SpecialistResponse;
+import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
 import java.util.ArrayList;
@@ -9,12 +12,14 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * LangChain4j {@link AgentListener} registered on the supervisor and inherited by its sub-agents. Records, per
- * conversation (AgenticScope memory id), which sub-agents were invoked, so the facade can report them.
+ * conversation (AgenticScope memory id), which sub-agents were invoked and the envelopes specialists returned, so
+ * the facade can report them.
  */
 public class InvocationRecorder implements AgentListener {
 
     private final String supervisorName;
     private final Map<Object, List<String>> invoked = new ConcurrentHashMap<>();
+    private final Map<Object, List<SpecialistResult>> results = new ConcurrentHashMap<>();
 
     public InvocationRecorder(String supervisorName) {
         this.supervisorName = supervisorName;
@@ -32,6 +37,24 @@ public class InvocationRecorder implements AgentListener {
     }
 
     @Override
+    public void afterAgentInvocation(AgentResponse response) {
+        Object memoryId = response.agenticScope() == null ? null : response.agenticScope().memoryId();
+        if (response.output() instanceof SpecialistResponse envelope) {
+            recordResult(memoryId, response.agentName(), envelope);
+        }
+    }
+
+    /**
+     * Records an envelope. Also called by the supervisor's error handler for the {@code status=error} envelope it
+     * substitutes: LangChain4j doesn't notify listeners of a result returned by an error handler.
+     */
+    void recordResult(Object memoryId, String agentName, SpecialistResponse envelope) {
+        if (memoryId != null) {
+            results.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(new SpecialistResult(agentName, envelope));
+        }
+    }
+
+    @Override
     public boolean inheritedBySubagents() {
         return true;
     }
@@ -39,11 +62,18 @@ public class InvocationRecorder implements AgentListener {
     /** Clears any leftovers for this conversation (call before a new turn). */
     public void reset(Object memoryId) {
         invoked.remove(memoryId);
+        results.remove(memoryId);
     }
 
     /** Returns and clears the agents recorded for this conversation, in invocation order. */
     public List<String> drain(Object memoryId) {
         List<String> names = invoked.remove(memoryId);
         return names == null ? List.of() : List.copyOf(names);
+    }
+
+    /** Returns and clears the specialist envelopes recorded for this conversation, in order. */
+    public List<SpecialistResult> drainResults(Object memoryId) {
+        List<SpecialistResult> list = results.remove(memoryId);
+        return list == null ? List.of() : List.copyOf(list);
     }
 }

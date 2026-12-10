@@ -1,5 +1,7 @@
 # Named model profiles. Agents pick one with `model: <profile>`.
 # String values may use ${ENV_VAR:default}. API keys: only the NAME of an env var (apiKeyEnv), never the key.
+# structuredOutput: true if the model/server honours a JSON-schema response format; specialists then get their
+# envelope through a schema. Otherwise (default false) LangChain4j asks for the JSON in the prompt.
 profiles:
   # LM Studio (OpenAI-compatible). Used by the demo.
   default:
@@ -17,12 +19,14 @@ profiles:
     modelName: "${LMSTUDIO_FAST_MODEL:${LMSTUDIO_MODEL:qwen2.5-7b-instruct}}"
     temperature: 0.2
     timeout: 120s
+    structuredOutput: "${LMSTUDIO_STRUCTURED_OUTPUT:false}"   # LM Studio supports it for most models
 
   # Hosted OpenAI (needs OPENAI_API_KEY in the environment).
   openai:
     provider: openai
     modelName: "${OPENAI_MODEL:gpt-4o-mini}"
     temperature: 0.1
+    structuredOutput: true
     timeout: 60s
     apiKeyEnv: OPENAI_API_KEY
 

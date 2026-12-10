@@ -3,6 +3,7 @@ package io.github.achulaprasanna.agentic.sample;
 import io.github.achulaprasanna.agentic.model.ModelProfile;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
+import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 
@@ -23,6 +24,9 @@ public class OllamaModelProvider implements ModelProvider {
                 .httpClientBuilder(new JdkHttpClientBuilder())
                 .baseUrl(p.baseUrl() != null ? p.baseUrl() : "http://localhost:11434")
                 .modelName(p.modelName());
+        if (p.structuredOutput()) {
+            builder.supportedCapabilities(Capability.RESPONSE_FORMAT_JSON_SCHEMA);
+        }
         if (p.temperature() != null) {
             builder.temperature(p.temperature());
         }

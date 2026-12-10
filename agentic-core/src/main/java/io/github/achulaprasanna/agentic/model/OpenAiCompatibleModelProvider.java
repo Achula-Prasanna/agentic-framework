@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic.model;
 
 import dev.langchain4j.http.client.jdk.JdkHttpClientBuilder;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import java.util.Set;
 
@@ -26,6 +27,10 @@ public class OpenAiCompatibleModelProvider implements ModelProvider {
                 .apiKey(p.apiKey()); // null is fine for LM Studio: no Authorization header is sent
         if (p.baseUrl() != null) {
             builder.baseUrl(p.baseUrl());
+        }
+        if (p.structuredOutput()) {
+            // LangChain4j then sends a JSON-schema response format for structured return types
+            builder.supportedCapabilities(Capability.RESPONSE_FORMAT_JSON_SCHEMA);
         }
         if (p.temperature() != null) {
             builder.temperature(p.temperature());

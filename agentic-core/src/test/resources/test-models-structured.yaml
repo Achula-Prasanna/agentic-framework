@@ -1,0 +1,8 @@
+profiles:
+  default:
+    provider: scripted
+    modelName: scripted-default
+  fast:
+    provider: scripted
+    modelName: scripted-fast
+    structuredOutput: true

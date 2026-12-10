@@ -297,7 +297,7 @@ class AgenticSystemTest {
                 {"agentName": "done", "arguments": {"response": "Apollo is red."}}""");
         model("fast").specialist(
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
-                AiMessage.from("Project 30123 (Apollo) is red."));
+                ScriptedChatModel.envelope("complete", "Project 30123 (Apollo) is red."));
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "How is project 30123?");
 
@@ -324,7 +324,7 @@ class AgenticSystemTest {
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"999\"}"),
                 ScriptedChatModel.toolCall("abc_fly_to_the_moon", "{}"),
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"boom\"}"),
-                AiMessage.from("999 does not exist and boom could not be read."));
+                ScriptedChatModel.envelope("complete", "999 does not exist and boom could not be read."));
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "projects 999 and boom");
 
@@ -348,7 +348,7 @@ class AgenticSystemTest {
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"1\"}"),
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"2\"}"),
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"3\"}"),
-                AiMessage.from("Projects 1 and 2 are red; 3 was not checked."));
+                ScriptedChatModel.envelope("complete", "Projects 1 and 2 are red; 3 was not checked."));
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "three projects");
 
@@ -368,7 +368,7 @@ class AgenticSystemTest {
         model("fast").specialist(
                 ScriptedChatModel.toolCall("activate_skill", "{\"skill_name\": \"alpha-rules\"}"),
                 ScriptedChatModel.toolCall("activate_skill", "{\"skill_name\": \"beta-rules\"}"),
-                AiMessage.from("One sentence."));
+                ScriptedChatModel.envelope("complete", "One sentence."));
 
         ctx.getBean(AgenticAssistant.class).chat(request("c1"), "an alpha question");
 
@@ -387,6 +387,116 @@ class AgenticSystemTest {
         // a skill the agent doesn't list cannot be activated; the model is told which ones it has
         assertThat(results.get(1)).contains("\"code\":\"tool_error\"", "no skill with name 'beta-rules'",
                 "'alpha-rules'");
+    }
+
+    @Test
+    void theSupervisorReceivesTheSpecialistsEnvelopeAsJson() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "A is fine."}}""");
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
+
+        String envelope = "{\"status\":\"complete\",\"answer\":\"[Alpha specialist.] handled: status of A\"}";
+        assertThat(last(userTexts(model("default").requests().get(1)))).contains(envelope);
+        assertThat(reply.specialistResults()).singleElement().satisfies(r -> {
+            assertThat(r.agent()).isEqualTo("alpha");
+            assertThat(r.response().status()).isEqualTo("complete");
+        });
+        // the 'fast' test profile declares no structured output: LangChain4j asks for the JSON in the prompt
+        ChatRequest alphaCall = model("fast").requests().get(0);
+        assertThat(alphaCall.responseFormat()).isNull();
+        assertThat(last(userTexts(alphaCall))).startsWith("status of A")
+                .contains("You must answer strictly in the following JSON format");
+    }
+
+    @Test
+    void profilesWithStructuredOutputGetTheEnvelopeAsAJsonSchema() {
+        start(Map.of("agentic.models.location", "classpath:/test-models-structured.yaml"));
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "ok"}}""");
+
+        ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
+
+        ChatRequest alphaCall = model("fast").requests().get(0);
+        assertThat(alphaCall.responseFormat().type()).isEqualTo(dev.langchain4j.model.chat.request.ResponseFormatType.JSON);
+        assertThat(alphaCall.responseFormat().jsonSchema().rootElement().toString())
+                .contains("status", "answer", "entities", "evidence", "assumptions", "confidence", "missingInfo");
+        assertThat(last(userTexts(alphaCall))).isEqualTo("status of A");
+    }
+
+    @Test
+    void anInvalidEnvelopeIsSentBackForRepair() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "A is fine."}}""");
+        model("fast").specialist(
+                AiMessage.from("A is fine."),
+                ScriptedChatModel.envelope("complete", "A is fine."));
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
+
+        List<ChatRequest> calls = model("fast").requests();
+        assertThat(calls).hasSize(2);
+        // LangChain4j repairs within the call: system prompt, task, the rejected reply, then the repair prompt
+        assertThat(calls.get(1).messages()).extracting(m -> m.type().toString())
+                .containsExactly("SYSTEM", "USER", "AI", "USER");
+        assertThat(last(userTexts(calls.get(1))))
+                .startsWith("Your previous reply cannot be accepted: the reply is not valid JSON")
+                .endsWith("Your previous reply was:\nA is fine.");
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().answer()).isEqualTo("A is fine."));
+    }
+
+    @Test
+    void aSpecialistStartsEveryCallFreshAcrossTurns() {
+        start(Map.of());
+        AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+        for (String task : List.of("first", "second")) {
+            model("default").plan(
+                    """
+                    {"agentName": "alpha", "arguments": {"task": "%s"}}""".formatted(task),
+                    """
+                    {"agentName": "done", "arguments": {"response": "ok"}}""");
+            assistant.chat(request("c1"), task);
+        }
+
+        ChatRequest second = model("fast").requests().get(1);
+        // only its system prompt and the current task: nothing from the previous turn
+        assertThat(second.messages()).extracting(m -> m.type().toString()).containsExactly("SYSTEM", "USER");
+        assertThat(last(userTexts(second))).startsWith("second");
+    }
+
+    @Test
+    void anEnvelopeThatStaysInvalidBecomesStatusErrorForTheSupervisor() {
+        start(Map.of("agentic.envelope.repair-retries", "1"));
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "Sorry, A could not be checked."}}""");
+        model("fast").specialist(AiMessage.from("not json"), AiMessage.from("still not json"));
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
+
+        assertThat(model("fast").requests()).hasSize(2); // first reply + one repair
+        assertThat(last(userTexts(model("default").requests().get(1))))
+                .contains("{\"status\":\"error\",\"answer\":\"The specialist's answer could not be read");
+        assertThat(reply.answer()).isEqualTo("Sorry, A could not be checked.");
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> {
+                    assertThat(r.agent()).isEqualTo("alpha");
+                    assertThat(r.response().status()).isEqualTo("error");
+                });
     }
 
     @Test

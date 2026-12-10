@@ -52,6 +52,9 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `OpenAiTokenCountEstimator` | Measuring tool results against their cap. |
 | `AgenticScope` as a `@Tool` parameter | Tools read the `RequestContext` (current user) from the scope; LangChain4j injects it and leaves it out of the spec. |
 | `langchain4j-skills`: `ClassPathSkillLoader`, `FileSystemSkillLoader`, `Skills.from(subset)`, `formatAvailableSkills()`, `toolProvider()` | Skills (§10): loading `SKILL.md`, the per-agent list in the prompt, `activate_skill` / `read_skill_resource`. |
+| `UntypedAgentBuilder.returnType(SpecialistResponse.class)`, `Capability.RESPONSE_FORMAT_JSON_SCHEMA` | Envelope (§11): JSON schema for models declaring structured output, LangChain4j's format instructions otherwise. |
+| `OutputGuardrail` (`successWith(text, result)`, `reprompt`) + `OutputGuardrailsConfig.maxRetries` | Envelope shape check and bounded repair; the parsed record is handed back, so LangChain4j's parser isn't used. |
+| Supervisor `errorHandler` → `ErrorRecoveryResult.result(...)` | An envelope still invalid after its repairs becomes `status=error` for the planner instead of failing the turn. |
 | `ToolErrorVisibleToLlm` | `ToolFailure` implements it; the error handler shows the message of any such exception (e.g. `activate_skill` with an unknown name). |
 
 Considered but not used:
@@ -80,6 +83,8 @@ Considered but not used:
 | `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
 | `agentic-abc`: `ProjectGateway`, `TimeGateway`, `ResourceGateway`, `Page`/`PageRequest`, `MockAbcGateway`, `ProjectTools`/`TimeTools`/`ResourceTools` | ABC-specific, not a LangChain4j concern. A separate module keeps `agentic-core` generic; the tools are plain LangChain4j `@Tool` beans. |
 | `SkillLibrary` | LangChain4j loads skills but doesn't validate names/descriptions, check references from definitions, or read a location setting. Folders are loaded one by one (`loadSkill`) because `loadSkills` fails without naming the bad skill and reads only one classpath root. |
+| `SpecialistResponse`, `SpecialistResponses`, `SpecialistResponseGuardrail`, `EnvelopeSettings` | The envelope format is ours. Validation is shape only. `toString()` is the compact JSON because LangChain4j's planner shows `output.toString()` to the LLM. |
+| `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (an envelope's JSON) as the answer; the user gets that envelope's `answer` (exact match). |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
 
@@ -450,3 +455,30 @@ Skills are instructions an agent pulls in only when it needs them (Anthropic's A
   `references/indicators.md`), `timesheet-policies`. The policies are sample wording, not ABC's rules.
 - Not used: skill-scoped tools (`Skill.toolProviders()`): tools are bound by tags (§9), not by skill. A catalog tool
   named `activate_skill` or `read_skill_resource` would clash; none exists.
+
+## 11. Specialist responses (Phase 2 step 5)
+
+Every specialist returns `specialist-response-v1` (`SpecialistResponse`): `status` (`complete`, `needs_info`,
+`cannot_handle`, `error`), `answer`, `entities` (`type`, `id`, `name`), `evidence`, `assumptions`, `confidence`
+(`high`/`medium`/`low`), `missingInfo`. The field is `missingInfo` (camelCase, as LangChain4j derives the schema from
+the record), not `missing_info`.
+
+- **Structured output.** `returnType(SpecialistResponse.class)`. A model profile with `structuredOutput: true`
+  declares `RESPONSE_FORMAT_JSON_SCHEMA`, so LangChain4j sends the record's JSON schema. Otherwise LangChain4j
+  appends "You must answer strictly in the following JSON format" to the task (the fallback path). Both are tested.
+  The `specialist-response` prompt fragment (framework default, overridable) is appended to every specialist prompt.
+- **Validation and repair.** `SpecialistResponseGuardrail` parses with Jackson 3 (a Markdown code fence is
+  tolerated, unknown fields ignored) and checks the shape and the token cap (`agentic.envelope.max-tokens`, 800).
+  On a problem it reprompts with the problems, the expected shape and the rejected reply. LangChain4j sends the
+  repair inside the same call after `[system, task, rejected reply]`; specialists still start every call fresh
+  (tested). `agentic.envelope.repair-retries` (2) bounds the repairs (`maxRetries = repairs + 1`).
+- **Exhausted repairs.** LangChain4j throws `OutputGuardrailException`; the supervisor's `errorHandler` returns
+  `SpecialistResponse.error(...)` as the agent's result, so the planner sees `status=error`. LangChain4j doesn't
+  notify listeners of such a result, so the handler records it itself.
+- **To the supervisor.** The planner reads `output.toString()`, the compact JSON (empty fields left out). The sample
+  supervisor prompt acts on `status`: re-route on `cannot_handle`, ask on `needs_info`, report `error`, never
+  present `assumptions` as facts.
+- **To the host.** `AssistantReply.specialistResults()` lists each specialist's envelope in order, for the transcript
+  and entity register (step 6). The user sees only `answer`.
+- Java never truncates an envelope: an oversized one goes back for condensing.
+

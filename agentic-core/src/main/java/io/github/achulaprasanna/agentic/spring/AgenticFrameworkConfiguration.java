@@ -12,6 +12,7 @@ import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
@@ -50,6 +51,8 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.skills.location        = classpath:/skills/
+ * agentic.envelope.max-tokens    = 800
+ * agentic.envelope.repair-retries = 2
  * </pre>
  *
  * A host can replace a bean (e.g. {@code agentDefinitionSource}) by defining one with the same name; plain Spring
@@ -132,6 +135,14 @@ public class AgenticFrameworkConfiguration {
         return new ToolCatalog(sources);
     }
 
+    @Bean
+    public EnvelopeSettings agenticEnvelopeSettings(Environment env) {
+        EnvelopeSettings d = EnvelopeSettings.DEFAULTS;
+        return new EnvelopeSettings(
+                env.getProperty("agentic.envelope.max-tokens", Integer.class, d.maxTokens()),
+                env.getProperty("agentic.envelope.repair-retries", Integer.class, d.repairRetries()));
+    }
+
     /** Skills ({@code <name>/SKILL.md}) that specialists may list; none if the location doesn't exist. */
     @Bean
     public SkillLibrary agenticSkillLibrary(Environment env, ResourceLoader resourceLoader) {
@@ -148,7 +159,8 @@ public class AgenticFrameworkConfiguration {
             ToolCatalog agenticToolCatalog,
             ToolSettings agenticToolSettings,
             TokenCountEstimator agenticTokenCountEstimator,
-            SkillLibrary agenticSkillLibrary) {
+            SkillLibrary agenticSkillLibrary,
+            EnvelopeSettings agenticEnvelopeSettings) {
         Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
         var definitions = agentDefinitionSource.load();
         DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet(),
@@ -160,7 +172,8 @@ public class AgenticFrameworkConfiguration {
                         agenticToolCatalog,
                         agenticToolSettings,
                         agenticTokenCountEstimator,
-                        agenticSkillLibrary)
+                        agenticSkillLibrary,
+                        agenticEnvelopeSettings)
                 .build(definitions);
     }
 

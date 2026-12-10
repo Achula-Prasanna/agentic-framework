@@ -30,7 +30,7 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 public final class ModelProfiles {
 
     private static final Set<String> KEYS =
-            Set.of("provider", "modelName", "baseUrl", "temperature", "timeout", "apiKeyEnv");
+            Set.of("provider", "modelName", "baseUrl", "temperature", "timeout", "apiKeyEnv", "structuredOutput");
 
     private ModelProfiles() {}
 
@@ -78,7 +78,8 @@ public final class ModelProfiles {
                     number(p, "temperature", where, placeholders),
                     duration(str(p, "timeout", placeholders), where),
                     apiKeyEnv,
-                    apiKey));
+                    apiKey,
+                    bool(p, "structuredOutput", where, placeholders)));
         }
         if (result.isEmpty()) {
             throw new DefinitionException(origin + ": no profiles defined");
@@ -89,6 +90,22 @@ public final class ModelProfiles {
     private static String str(Map<String, Object> p, String key, UnaryOperator<String> placeholders) {
         Object v = p.get(key);
         return v == null ? null : blankToNull(placeholders.apply(String.valueOf(v)));
+    }
+
+    /** {@code true}/{@code false}, also as a (placeholder) string, e.g. {@code "${STRUCTURED:false}"}. */
+    private static boolean bool(Map<String, Object> p, String key, String where, UnaryOperator<String> ph) {
+        Object v = p.get(key);
+        if (v == null) {
+            return false;
+        }
+        if (v instanceof Boolean b) {
+            return b;
+        }
+        String s = ph.apply(String.valueOf(v)).strip();
+        if (s.equalsIgnoreCase("true") || s.equalsIgnoreCase("false")) {
+            return Boolean.parseBoolean(s);
+        }
+        throw new DefinitionException(where + ": '" + key + "' must be true or false, was '" + s + "'");
     }
 
     private static Double number(Map<String, Object> p, String key, String where, UnaryOperator<String> ph) {
