@@ -8,6 +8,7 @@ import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.AgentToolProvider;
 import io.github.achulaprasanna.agentic.tool.CatalogTool;
 import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
@@ -17,6 +18,7 @@ import io.github.achulaprasanna.agentic.tool.ToolMetadata;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
+import dev.langchain4j.skills.Skills;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -47,11 +49,13 @@ public class AgenticSystemBuilder {
     private final ToolCatalog tools;
     private final ToolSettings toolSettings;
     private final TokenCountEstimator tokenEstimator;
+    private final SkillLibrary skills;
 
     /**
      * @param customAgents   {@link CustomAgent} beans keyed by bean name
      * @param tools          the tools specialists may select
      * @param tokenEstimator used to measure tool results against their cap
+     * @param skills         the skills specialists may list
      */
     public AgenticSystemBuilder(
             ModelRegistry models,
@@ -59,13 +63,15 @@ public class AgenticSystemBuilder {
             AgenticLimits limits,
             ToolCatalog tools,
             ToolSettings toolSettings,
-            TokenCountEstimator tokenEstimator) {
+            TokenCountEstimator tokenEstimator,
+            SkillLibrary skills) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
         this.tools = tools;
         this.toolSettings = toolSettings;
         this.tokenEstimator = tokenEstimator;
+        this.skills = skills;
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -151,31 +157,45 @@ public class AgenticSystemBuilder {
 
     /** LLM specialist from the file alone, via LangChain4j's untyped agent builder (no Java interface per agent). */
     private Object specialist(AgentDefinition d) {
+        Skills agentSkills = d.skills().isEmpty() ? null : skills.forAgent(d.skills());
+        // progressive disclosure: the prompt lists only each skill's name and description (LangChain4j's format,
+        // after the preamble the parser appended); activate_skill returns the instructions when the LLM wants them
+        String systemPrompt = agentSkills == null
+                ? d.systemPrompt()
+                : d.systemPrompt() + "\n\n" + agentSkills.formatAvailableSkills();
         var b = AgenticServices.agentBuilder()
                 .name(d.id())
                 .description(d.description())
                 .chatModel(models.chatModel(d.model()))
-                .systemMessage(d.systemPrompt())
+                .systemMessage(systemPrompt)
                 .userMessage("{{" + TASK_KEY + "}}")
                 .inputs(TASK_ARGUMENT)
                 .returnType(String.class);
         if (d.outputKey() != null) {
             b.outputKey(d.outputKey());
         }
+        if (d.tools() == null && agentSkills == null) {
+            return b.build();
+        }
+        int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
         if (d.tools() != null) {
-            int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
-            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator))
-                    // every tool problem goes back to the model as structured JSON (see ToolErrorHandlers)
-                    .toolExecutionErrorHandler(ToolErrorHandlers.execution())
-                    .toolArgumentsErrorHandler(ToolErrorHandlers.arguments())
-                    .hallucinatedToolNameStrategy(ToolErrorHandlers.hallucinatedToolName())
-                    // backstop only: the budget is enforced gracefully per tool call by GuardedToolExecutor, which
-                    // leaves the model round trips to read the refusal and answer. LangChain4j throws past this.
-                    .maxToolCallingRoundTrips(maxToolCalls + 2);
+            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator));
             if (d.tools().search()) {
                 b.toolSearchStrategy(new SimpleToolSearchStrategy());
             }
         }
+        if (agentSkills != null) {
+            // activate_skill (and read_skill_resource if a skill has files); not counted against maxToolCalls
+            b.toolProvider(agentSkills.toolProvider());
+        }
+        // every tool problem goes back to the model as structured JSON (see ToolErrorHandlers)
+        b.toolExecutionErrorHandler(ToolErrorHandlers.execution())
+                .toolArgumentsErrorHandler(ToolErrorHandlers.arguments())
+                .hallucinatedToolNameStrategy(ToolErrorHandlers.hallucinatedToolName())
+                // backstop only: the data-tool budget is enforced gracefully per call by GuardedToolExecutor, which
+                // leaves round trips to read the refusal and answer; each skill may take one round trip to
+                // activate. LangChain4j throws past this.
+                .maxToolCallingRoundTrips(maxToolCalls + d.skills().size() + 2);
         return b.build();
     }
 

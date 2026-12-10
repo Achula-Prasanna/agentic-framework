@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic.tool;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.exception.ToolErrorVisibleToLlm;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolErrorContext;
 import dev.langchain4j.service.tool.ToolErrorHandlerResult;
@@ -15,7 +16,7 @@ import org.slf4j.LoggerFactory;
  * ({@link ToolResponses#error}) instead of failing the agent call. LangChain4j's sync defaults would rethrow
  * argument errors and hallucinated tool names; here the model gets a chance to correct itself or explain.
  *
- * <p>Only a {@link ToolFailure}'s message is shown to the model. Other exceptions are reported as a generic internal
+ * <p>Only the message of a {@link ToolFailure} or of LangChain4j's {@link ToolErrorVisibleToLlm} is shown to the model. Other exceptions are reported as a generic internal
  * error; their details are logged, never sent to the model.
  */
 public final class ToolErrorHandlers {
@@ -29,6 +30,11 @@ public final class ToolErrorHandlers {
             String tool = toolName(context);
             if (error instanceof ToolFailure failure) {
                 return ToolErrorHandlerResult.text(ToolResponses.error(failure.code(), tool, failure.getMessage(),
+                        "Check the arguments, or tell the user what could not be done."));
+            }
+            if (error instanceof ToolErrorVisibleToLlm visible) {
+                // LangChain4j's own marker for "safe to show", used e.g. by activate_skill for an unknown skill
+                return ToolErrorHandlerResult.text(ToolResponses.error("tool_error", tool, visible.messageForLlm(),
                         "Check the arguments, or tell the user what could not be done."));
             }
             LOG.warn("Tool '{}' failed; the model is told it was an internal error", tool, error);

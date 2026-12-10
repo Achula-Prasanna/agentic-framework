@@ -51,13 +51,15 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `SimpleToolSearchStrategy` | Specialists with `tools.search: true`. |
 | `OpenAiTokenCountEstimator` | Measuring tool results against their cap. |
 | `AgenticScope` as a `@Tool` parameter | Tools read the `RequestContext` (current user) from the scope; LangChain4j injects it and leaves it out of the spec. |
+| `langchain4j-skills`: `ClassPathSkillLoader`, `FileSystemSkillLoader`, `Skills.from(subset)`, `formatAvailableSkills()`, `toolProvider()` | Skills (§10): loading `SKILL.md`, the per-agent list in the prompt, `activate_skill` / `read_skill_resource`. |
+| `ToolErrorVisibleToLlm` | `ToolFailure` implements it; the error handler shows the message of any such exception (e.g. `activate_skill` with an unknown name). |
 
 Considered but not used:
 
 - The **declarative API** (`@SupervisorAgent`, `@Agent` on interfaces, `createAgenticSystem`) needs one Java
   interface per agent, which contradicts "file only".
-- **`langchain4j-skills`** loads `SKILL.md` *skills*, which are tools for one agent, not agent definitions.
-  Skills are also out of scope.
+- **`langchain4j-skills`** for agent definitions: it loads `SKILL.md` *skills*, which are instructions for one
+  agent, not agents. (It is used for skills since Phase 2, §10.)
 - **`AgentsRegistry`** is a ServiceLoader SPI for discovering agents. It's a candidate for later phases.
 
 ## 4. Custom code and why it was needed
@@ -77,6 +79,8 @@ Considered but not used:
 | `ToolCatalog`, `ToolMetadata`, `ToolSelection`, `ToolCriterion` | LangChain4j has no tag-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
 | `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
 | `agentic-abc`: `ProjectGateway`, `TimeGateway`, `ResourceGateway`, `Page`/`PageRequest`, `MockAbcGateway`, `ProjectTools`/`TimeTools`/`ResourceTools` | ABC-specific, not a LangChain4j concern. A separate module keeps `agentic-core` generic; the tools are plain LangChain4j `@Tool` beans. |
+| `SkillLibrary` | LangChain4j loads skills but doesn't validate names/descriptions, check references from definitions, or read a location setting. Folders are loaded one by one (`loadSkill`) because `loadSkills` fails without naming the bad skill and reads only one classpath root. |
+| Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
 
 ## 5. Extension points for later phases
@@ -425,3 +429,24 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
 
 Open for the Phase 3 discovery: whether our configuration, imported into ABC's context, can see ABC's `@Tool`
 beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only relevant to external clients).
+
+## 10. Skills (Phase 2 step 4)
+
+Skills are instructions an agent pulls in only when it needs them (Anthropic's Agent Skills format), built on
+`langchain4j-skills` 1.24.1-beta34.
+
+- Layout: `skills/<name>/SKILL.md` (front matter `name`, `description`; Markdown body) plus optional reference
+  files in the folder. Location: `agentic.skills.location` (default `classpath:/skills/`; a directory path works).
+- A specialist lists `skills: [...]`. Startup fails on an unknown skill (naming the definition file), on skills
+  outside specialists, and on invalid skills (name not `[a-z0-9-]`, missing or over-long description, `{{` in a
+  description, empty body, duplicate names, LangChain4j load errors naming the folder).
+- Progressive disclosure: the system prompt gets the `skills-preamble` prompt fragment (framework default,
+  overridable in the host's prompts folder) and LangChain4j's `<available_skills>` list for **that agent's skills
+  only**. `activate_skill` returns a body only for those skills; any other name gets an error listing the agent's
+  skills. `read_skill_resource` is offered only when one of the agent's skills has extra files.
+- Skill tools are a second LangChain4j `ToolProvider` beside the catalog one. They don't count against
+  `maxToolCalls`; `maxToolCallingRoundTrips` is raised by the number of skills so activations can't exhaust it.
+- Sample skills: `abc-response-style` (all three specialists), `project-health-rules` (with
+  `references/indicators.md`), `timesheet-policies`. The policies are sample wording, not ABC's rules.
+- Not used: skill-scoped tools (`Skill.toolProviders()`): tools are bound by tags (§9), not by skill. A catalog tool
+  named `activate_skill` or `read_skill_resource` would clash; none exists.

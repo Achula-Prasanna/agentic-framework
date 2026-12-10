@@ -17,7 +17,7 @@ class ClasspathDefinitionSourceTest {
         Map<String, AgentDefinition> byId = source.load().stream()
                 .collect(Collectors.toMap(AgentDefinition::id, Function.identity()));
 
-        assertThat(byId).containsOnlyKeys("test-supervisor", "alpha", "beta", "echo", "gamma");
+        assertThat(byId).containsOnlyKeys("test-supervisor", "alpha", "beta", "delta", "echo", "gamma");
         assertThat(byId.get("alpha").systemPrompt())
                 .isEqualTo("Alpha specialist.\nLive data is not connected. Never make up data.");
         assertThat(byId.get("alpha").origin()).isEqualTo("classpath:/test-agents/alpha.md");
@@ -32,6 +32,11 @@ class ClasspathDefinitionSourceTest {
                 .containsExactly(new ToolCriterion(null, null, "abc_get_project_rep*"));
         assertThat(byId.get("gamma").maxToolCalls()).isEqualTo(2);
         assertThat(byId.get("alpha").tools()).isNull();
+        // test-prompts has no skills-preamble, so the framework default is used
+        assertThat(byId.get("delta").skills()).containsExactly("alpha-rules");
+        assertThat(byId.get("delta").systemPrompt()).startsWith("Delta specialist.\n\n## Skills")
+                .contains("activate_skill");
+        assertThat(byId.get("alpha").systemPrompt()).doesNotContain("## Skills");
         assertThat(byId.get("test-supervisor").systemPrompt()).isEqualTo("Route to the right agent. Be concise.");
     }
 

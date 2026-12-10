@@ -90,6 +90,7 @@ class AgenticSystemTest {
                 "agentic.definitions.location", "classpath:/test-agents/",
                 "agentic.prompts.location", "classpath:/test-prompts/",
                 "agentic.models.location", "classpath:/test-models.yaml",
+                "agentic.skills.location", "classpath:/test-skills/",
                 "agentic.limits.timeout", "10s"));
         props.putAll(overrides);
         ctx = new AnnotationConfigApplicationContext();
@@ -121,9 +122,9 @@ class AgenticSystemTest {
         AgenticSystem system = ctx.getBean(AgenticSystem.class);
 
         assertThat(system.definition().id()).isEqualTo("test-supervisor");
-        assertThat(system.registeredSubAgentNames()).containsExactlyInAnyOrder("alpha", "beta", "echo", "gamma");
+        assertThat(system.registeredSubAgentNames()).containsExactlyInAnyOrder("alpha", "beta", "delta", "echo", "gamma");
         assertThat(system.subAgents()).extracting(AgentDefinition::id)
-                .containsExactlyInAnyOrder("alpha", "beta", "echo", "gamma");
+                .containsExactlyInAnyOrder("alpha", "beta", "delta", "echo", "gamma");
     }
 
     @Test
@@ -357,6 +358,45 @@ class AgenticSystemTest {
     }
 
     @Test
+    void aSpecialistSeesOnlyItsSkillsAndActivatesThemThroughLangChain4j() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "delta", "arguments": {"task": "an alpha question"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "done"}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("activate_skill", "{\"skill_name\": \"alpha-rules\"}"),
+                ScriptedChatModel.toolCall("activate_skill", "{\"skill_name\": \"beta-rules\"}"),
+                AiMessage.from("One sentence."));
+
+        ctx.getBean(AgenticAssistant.class).chat(request("c1"), "an alpha question");
+
+        List<ChatRequest> calls = model("fast").requests();
+        String system = systemText(calls.get(0));
+        // progressive disclosure: preamble + name/description only, never the body
+        assertThat(system).startsWith("Delta specialist.")
+                .contains("call `activate_skill`")
+                .contains("<name>alpha-rules</name>")
+                .doesNotContain("beta-rules")
+                .doesNotContain("ALPHA RULE BODY");
+        assertThat(calls.get(0).toolSpecifications()).extracting(ToolSpecification::name)
+                .containsExactly("activate_skill");
+        List<String> results = toolResults(last(calls));
+        assertThat(results.get(0)).contains("ALPHA RULE BODY");
+        // a skill the agent doesn't list cannot be activated; the model is told which ones it has
+        assertThat(results.get(1)).contains("\"code\":\"tool_error\"", "no skill with name 'beta-rules'",
+                "'alpha-rules'");
+    }
+
+    @Test
+    void anUnknownSkillFailsStartupNamingTheFile() {
+        assertThatThrownBy(() -> start(Map.of("agentic.skills.location", "classpath:/no-skills-here/")))
+                .rootCause()
+                .hasMessageContaining("test-agents/delta.md: unknown skill 'alpha-rules'");
+    }
+
+    @Test
     void theToolBindingIsReportedAtStartup() {
         start(Map.of());
         var binding = ctx.getBean(AgenticSystem.class).toolBinding();
@@ -383,6 +423,14 @@ class AgenticSystemTest {
                 .isInstanceOf(DefinitionException.class)
                 .hasMessageContaining("exactly one supervisor is allowed")
                 .hasMessageContaining("classpath:/invalid-agents/a.md: unknown model profile 'missing-profile'");
+    }
+
+    private static String systemText(ChatRequest request) {
+        return request.messages().stream()
+                .filter(dev.langchain4j.data.message.SystemMessage.class::isInstance)
+                .map(m -> ((dev.langchain4j.data.message.SystemMessage) m).text())
+                .findFirst()
+                .orElseThrow();
     }
 
     private static List<String> toolResults(ChatRequest request) {

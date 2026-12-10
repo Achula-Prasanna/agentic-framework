@@ -22,10 +22,12 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 public final class DefinitionParser {
 
     static final Set<String> FRONT_MATTER_KEYS =
-            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits");
+            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits", "skills");
     static final Set<String> JSON_KEYS = Set.of(
             "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt", "tools",
-            "limits");
+            "limits", "skills");
+    /** Prompt fragment appended to the prompt of an agent with skills, before LangChain4j's list of them. */
+    static final String SKILLS_PREAMBLE = "skills-preamble";
     static final Set<String> TOOLS_KEYS = Set.of("include", "exclude", "search");
     static final Set<String> CRITERION_KEYS = Set.of("domain", "tags", "name");
     static final Set<String> LIMITS_KEYS = Set.of("maxToolCalls");
@@ -88,6 +90,11 @@ public final class DefinitionParser {
             throw new DefinitionException(origin + ": " + e.getMessage());
         }
         String prompt = rawPrompt == null ? "" : includes.resolve(rawPrompt, origin);
+        List<String> skills = skills(f.get("skills"), origin);
+        if (!skills.isEmpty()) {
+            // how to use skills is wording, so it lives in a prompt file (framework default, host may override)
+            prompt = prompt.strip() + "\n\n" + includes.resolve("{{include: " + SKILLS_PREAMBLE + "}}", origin);
+        }
         return new AgentDefinition(
                 optionalString(f, "id", origin),
                 type,
@@ -98,7 +105,21 @@ public final class DefinitionParser {
                 prompt,
                 origin,
                 toolSelection(f.get("tools"), origin),
-                maxToolCalls(f.get("limits"), origin));
+                maxToolCalls(f.get("limits"), origin),
+                skills);
+    }
+
+    private static List<String> skills(Object value, String origin) {
+        if (value == null) {
+            return List.of();
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            return List.of(s.strip());
+        }
+        if (value instanceof List<?> list && list.stream().allMatch(t -> t instanceof String s && !s.isBlank())) {
+            return list.stream().map(t -> ((String) t).strip()).distinct().toList();
+        }
+        throw new DefinitionException(origin + ": 'skills' must be a skill name or a list of skill names");
     }
 
     private static ToolSelection toolSelection(Object value, String origin) {

@@ -165,6 +165,32 @@ limits:
   `truncated` marker asking for narrower filters. Past `maxToolCalls` the model is told to answer with what it has.
 - Startup logs which tools each agent gets, tools no agent selects, and selectors that match nothing.
 
+## Add a skill
+
+A skill is instructions an agent loads only when a task needs them. Add a folder under
+`src/main/resources/skills/` and list it in the specialists that may use it:
+
+```markdown
+---
+name: timesheet-policies
+description: Time sheet rules ... Use for any question about whether a time sheet was submitted or approved.
+---
+# Time sheet rules
+- A DRAFT time sheet has not been submitted ...
+```
+
+```yaml
+skills: [abc-response-style, timesheet-policies]
+```
+
+- The agent's prompt lists only the names and descriptions of *its* skills. The model calls `activate_skill` to
+  read one, so the `description` must say when to use it.
+- Extra files in the folder (e.g. `references/indicators.md`) are read with `read_skill_resource`.
+- Startup fails, naming the file, on an unknown skill or an invalid `SKILL.md`.
+- How the agent is told to use skills is in the `skills-preamble` prompt; put a `prompts/skills-preamble.md` in
+  your prompts folder to change the wording.
+- Location: `agentic.skills.location` (default `classpath:/skills/`).
+
 ## Add a custom Java agent
 
 1. Implement `CustomAgent` and register it as a Spring bean:

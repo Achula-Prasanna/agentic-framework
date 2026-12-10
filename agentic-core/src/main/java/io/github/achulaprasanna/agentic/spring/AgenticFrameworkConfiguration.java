@@ -12,6 +12,7 @@ import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
@@ -48,6 +49,7 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.memory.max-messages   = 20
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
+ * agentic.skills.location        = classpath:/skills/
  * </pre>
  *
  * A host can replace a bean (e.g. {@code agentDefinitionSource}) by defining one with the same name; plain Spring
@@ -130,6 +132,13 @@ public class AgenticFrameworkConfiguration {
         return new ToolCatalog(sources);
     }
 
+    /** Skills ({@code <name>/SKILL.md}) that specialists may list; none if the location doesn't exist. */
+    @Bean
+    public SkillLibrary agenticSkillLibrary(Environment env, ResourceLoader resourceLoader) {
+        return SkillLibrary.load(env.getProperty("agentic.skills.location", "classpath:/skills/"),
+                resourceLoader.getClassLoader());
+    }
+
     @Bean
     public AgenticSystem agenticSystem(
             DefinitionSource agentDefinitionSource,
@@ -138,17 +147,20 @@ public class AgenticFrameworkConfiguration {
             AgenticLimits agenticLimits,
             ToolCatalog agenticToolCatalog,
             ToolSettings agenticToolSettings,
-            TokenCountEstimator agenticTokenCountEstimator) {
+            TokenCountEstimator agenticTokenCountEstimator,
+            SkillLibrary agenticSkillLibrary) {
         Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
         var definitions = agentDefinitionSource.load();
-        DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet());
+        DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet(),
+                agenticSkillLibrary.names());
         return new AgenticSystemBuilder(
                         agenticModelRegistry,
                         customAgents,
                         agenticLimits,
                         agenticToolCatalog,
                         agenticToolSettings,
-                        agenticTokenCountEstimator)
+                        agenticTokenCountEstimator,
+                        agenticSkillLibrary)
                 .build(definitions);
     }
 

@@ -115,4 +115,17 @@ class DefinitionValidatorTest {
                 .hasMessageContaining("sup.md: 'tools' and 'limits' are only allowed for type: specialist")
                 .hasMessageContaining("echo.md: 'tools' and 'limits' are only allowed for type: specialist");
     }
+
+    @Test
+    void skillsMustExistAndBelongToSpecialists() {
+        var specialist = new AgentDefinition("a", AgentType.SPECIALIST, "a", "default", null, null, "p", "a.md",
+                null, null, List.of("known", "unknown"));
+        var supervisor = new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "p", "sup.md",
+                null, null, List.of("known"));
+
+        assertThatThrownBy(() -> DefinitionValidator.validate(List.of(supervisor, specialist), PROFILES, HANDLERS,
+                        Set.of("known")))
+                .hasMessageContaining("a.md: unknown skill 'unknown' (known: [known])")
+                .hasMessageContaining("sup.md: 'skills' is only allowed for type: specialist");
+    }
 }

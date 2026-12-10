@@ -1,6 +1,7 @@
 package io.github.achulaprasanna.agentic.definition;
 
 import io.github.achulaprasanna.agentic.tool.ToolSelection;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -17,6 +18,7 @@ import java.util.Objects;
  * @param tools        which catalog tools the agent may use ({@code tools:}), or {@code null} for none
  * @param maxToolCalls the agent's tool-call budget per call ({@code limits.maxToolCalls}), or {@code null} for the
  *                     configured default
+ * @param skills       names of the skills the agent may activate ({@code skills:}); empty for none
  */
 public record AgentDefinition(
         String id,
@@ -28,13 +30,30 @@ public record AgentDefinition(
         String systemPrompt,
         String origin,
         ToolSelection tools,
-        Integer maxToolCalls) {
+        Integer maxToolCalls,
+        List<String> skills) {
 
     public AgentDefinition {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(origin, "origin");
         description = description == null ? null : description.strip();
         systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
+        skills = skills == null ? List.of() : List.copyOf(skills);
+    }
+
+    /** A definition without skills. */
+    public AgentDefinition(
+            String id,
+            AgentType type,
+            String description,
+            String model,
+            String outputKey,
+            String handler,
+            String systemPrompt,
+            String origin,
+            ToolSelection tools,
+            Integer maxToolCalls) {
+        this(id, type, description, model, outputKey, handler, systemPrompt, origin, tools, maxToolCalls, null);
     }
 
     /** A definition without tools or limits (the Phase 1 fields only). */
@@ -47,7 +66,7 @@ public record AgentDefinition(
             String handler,
             String systemPrompt,
             String origin) {
-        this(id, type, description, model, outputKey, handler, systemPrompt, origin, null, null);
+        this(id, type, description, model, outputKey, handler, systemPrompt, origin, null, null, null);
     }
 
     public boolean isSupervisor() {

@@ -6,6 +6,7 @@ import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
@@ -33,6 +34,18 @@ class SampleWiringTest {
             assertThat(binding.toolsByAgent().get("resource-specialist")).hasSize(3);
             assertThat(binding.unselectedTools()).isEmpty();
             assertThat(binding.emptySelections()).isEmpty();
+            // skills: loaded with their descriptions, listed per specialist, preamble appended
+            var skills = ctx.getBean(io.github.achulaprasanna.agentic.skill.SkillLibrary.class);
+            assertThat(skills.names())
+                    .containsExactlyInAnyOrder("abc-response-style", "project-health-rules", "timesheet-policies");
+            assertThat(skills.forAgent(List.copyOf(skills.names())).formatAvailableSkills())
+                    .contains("lists and tables, dates and periods")
+                    .contains("whether a time sheet was submitted or approved");
+            assertThat(system.subAgents()).filteredOn(d -> d.id().equals("project-specialist")).singleElement()
+                    .satisfies(d -> {
+                        assertThat(d.skills()).containsExactly("abc-response-style", "project-health-rules");
+                        assertThat(d.systemPrompt()).contains("activate_skill");
+                    });
 
             ModelRegistry models = ctx.getBean(ModelRegistry.class);
             assertThat(models.chatModel("default")).isInstanceOf(OpenAiChatModel.class);

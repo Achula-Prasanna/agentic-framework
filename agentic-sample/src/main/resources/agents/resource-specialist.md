@@ -6,6 +6,7 @@ description: >
   over- and under-allocation, capacity versus demand, and staffing requests. Not for project status,
   time sheets or hours already logged, or budgets.
 model: fast
+skills: [abc-response-style]
 tools:
   include:
     - domain: resource

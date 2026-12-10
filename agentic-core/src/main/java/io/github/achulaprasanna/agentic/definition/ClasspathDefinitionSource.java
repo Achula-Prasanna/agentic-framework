@@ -19,6 +19,8 @@ import org.springframework.core.io.support.ResourcePatternResolver;
 public class ClasspathDefinitionSource implements DefinitionSource {
 
     private static final String[] FRAGMENT_SUFFIXES = {"", ".md", ".txt"};
+    /** Default prompt fragments shipped with the framework; a host fragment of the same name wins. */
+    static final String FRAMEWORK_PROMPTS = "META-INF/agentic/prompts/";
 
     private final ResourcePatternResolver resolver;
     private final String agentsLocation;
@@ -62,11 +64,14 @@ public class ClasspathDefinitionSource implements DefinitionSource {
         }
     }
 
+    /** The host's prompt fragment, else the framework's default of the same name (e.g. {@code skills-preamble}). */
     private Optional<String> loadFragment(String name) {
-        for (String suffix : FRAGMENT_SUFFIXES) {
-            Resource r = resolver.getResource("classpath:" + promptsLocation + name + suffix);
-            if (r.exists() && r.isReadable()) {
-                return Optional.of(read(r, "classpath:/" + promptsLocation + name + suffix));
+        for (String folder : List.of(promptsLocation, FRAMEWORK_PROMPTS)) {
+            for (String suffix : FRAGMENT_SUFFIXES) {
+                Resource r = resolver.getResource("classpath:" + folder + name + suffix);
+                if (r.exists() && r.isReadable()) {
+                    return Optional.of(read(r, "classpath:/" + folder + name + suffix));
+                }
             }
         }
         return Optional.empty();

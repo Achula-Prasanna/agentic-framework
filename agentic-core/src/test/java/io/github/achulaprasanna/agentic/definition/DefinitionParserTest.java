@@ -14,7 +14,8 @@ class DefinitionParserTest {
     private final DefinitionParser parser =
             new DefinitionParser(new PromptIncludes(name -> Optional.ofNullable(Map.of(
                     "no-data", "Live data is not connected.",
-                    "outer", "outer {{include: no-data}}").get(name))));
+                    "outer", "outer {{include: no-data}}",
+                    "skills-preamble", "SKILLS PREAMBLE").get(name))));
 
     @Test
     void parsesMarkdownFrontMatterAndBody() {
@@ -179,5 +180,17 @@ class DefinitionParserTest {
     private AgentDefinition parse(String frontMatter) {
         return parser.parse("t.md", "---\nid: t\ntype: specialist\ndescription: d\n" + frontMatter + "\n---\nBody.\n",
                 "agents/t.md");
+    }
+
+    @Test
+    void parsesSkillsAndAppendsTheSkillsPreamble() {
+        AgentDefinition d = parse("skills: [alpha-rules, beta-rules, alpha-rules]");
+        assertThat(d.skills()).containsExactly("alpha-rules", "beta-rules");
+        assertThat(d.systemPrompt()).isEqualTo("Body.\n\nSKILLS PREAMBLE");
+
+        assertThat(parse("skills: alpha-rules").skills()).containsExactly("alpha-rules");
+        assertThat(parse("model: default").skills()).isEmpty();
+        assertThatThrownBy(() -> parse("skills: {a: b}"))
+                .hasMessageContaining("agents/t.md: 'skills' must be a skill name or a list of skill names");
     }
 }

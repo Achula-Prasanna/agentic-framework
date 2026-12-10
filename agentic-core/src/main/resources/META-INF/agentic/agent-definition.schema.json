@@ -83,6 +83,23 @@
           "description": "Tool calls allowed per agent call (default agentic.tools.max-calls)."
         }
       }
+    },
+    "skills": {
+      "description": "Skills the agent may activate (specialists only): folder names under the skills location, each holding a SKILL.md.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "uniqueItems": true
+        }
+      ]
     }
   },
   "allOf": [
@@ -118,6 +135,13 @@
             "not": {
               "required": [
                 "handler"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "skills"
               ]
             }
           }
@@ -170,6 +194,13 @@
             "not": {
               "required": [
                 "limits"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "skills"
               ]
             }
           }

@@ -105,6 +105,12 @@
                 <artifactId>langchain4j-agentic</artifactId>
                 <version>${langchain4j.beta.version}</version>
             </dependency>
+            <!-- Agent Skills (SKILL.md, activate_skill). Beta: pinned explicitly. -->
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-skills</artifactId>
+                <version>${langchain4j.beta.version}</version>
+            </dependency>
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-open-ai</artifactId>

@@ -18,12 +18,22 @@ public final class DefinitionValidator {
 
     private DefinitionValidator() {}
 
+    /** Validates definitions that use no skills (see the four-argument form). */
+    public static void validate(
+            List<AgentDefinition> definitions, Set<String> modelProfiles, Set<String> customHandlers) {
+        validate(definitions, modelProfiles, customHandlers, Set.of());
+    }
+
     /**
      * @param modelProfiles names of the model profiles that exist
      * @param customHandlers names of the {@code CustomAgent} beans that exist
+     * @param skills names of the skills that exist
      */
     public static void validate(
-            List<AgentDefinition> definitions, Set<String> modelProfiles, Set<String> customHandlers) {
+            List<AgentDefinition> definitions,
+            Set<String> modelProfiles,
+            Set<String> customHandlers,
+            Set<String> skills) {
         List<String> problems = new ArrayList<>();
         Map<String, String> seenIds = new HashMap<>();
         List<String> supervisors = new ArrayList<>();
@@ -58,6 +68,12 @@ public final class DefinitionValidator {
                 case SPECIALIST -> {
                     requireDescription(d, problems);
                     requireModel(d, modelProfiles, problems);
+                    for (String skill : d.skills()) {
+                        if (!skills.contains(skill)) {
+                            problems.add(o + ": unknown skill '" + skill + "' (known: " + new java.util.TreeSet<>(skills)
+                                    + ")");
+                        }
+                    }
                     if (d.systemPrompt().isEmpty()) {
                         problems.add(o + ": specialist needs a system prompt (markdown body / 'systemPrompt')");
                     }
@@ -99,10 +115,13 @@ public final class DefinitionValidator {
         }
     }
 
-    /** Only LLM specialists call tools; the supervisor delegates and a custom agent is Java. */
+    /** Only LLM specialists call tools and use skills; the supervisor delegates and a custom agent is Java. */
     private static void rejectTools(AgentDefinition d, List<String> problems) {
         if (d.tools() != null || d.maxToolCalls() != null) {
             problems.add(d.origin() + ": 'tools' and 'limits' are only allowed for type: specialist");
+        }
+        if (!d.skills().isEmpty()) {
+            problems.add(d.origin() + ": 'skills' is only allowed for type: specialist");
         }
     }
 
