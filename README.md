@@ -41,7 +41,8 @@ assistant> I'd look up project Apollo's overall status, schedule, milestones ...
   [agents invoked: project-specialist]
 ```
 
-`/new` starts a new conversation and `/quit` exits. To see the supervisor's routing decisions in the log, set
+`/new` starts a new conversation, `/page project 30123` simulates being on a ABC page (`/page` clears it) and
+`/quit` exits. Phase 2 has no identity resolution, so the demo runs as a fixed test user (`demo.user`). To see the supervisor's routing decisions in the log, set
 `org.slf4j.simpleLogger.log.dev.langchain4j.agentic.supervisor=info` in
 `agentic-sample/src/main/resources/simplelogger.properties`.
 
@@ -57,10 +58,16 @@ so very small local models may mis-route or fail to parse. A 7B+ instruct model 
 class HostConfig {}
 
 AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
-AssistantReply reply = assistant.chat(conversationId, "Who is overallocated next month?");
+UserContext user = new UserContext("pat", "Pat Example", Locale.US, ZoneId.of("Europe/Berlin"));
+RequestContext request = RequestContext.of(conversationId, user)
+        .withPage(new PageContext("project", "30123"));       // optional: the page the user is on
+AssistantReply reply = assistant.chat(request, "Who is overallocated next month?");
 reply.answer();          // the supervisor's final answer
 reply.invokedAgents();   // e.g. [resource-specialist]
 ```
+
+The `RequestContext` is written to the turn's LangChain4j `AgenticScope` under the key `requestContext`, where
+tools and custom agents read it. It reaches the supervisor's prompt through context contributors (Phase 2, step 6).
 
 Properties are all optional and read from the Spring `Environment`. `classpath:agentic.properties` is loaded if
 it exists:

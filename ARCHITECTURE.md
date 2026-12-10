@@ -22,8 +22,9 @@ There is no `if/else`, `switch`, keyword or regex intent logic anywhere in Java.
 ## 2. Request flow
 
 ```
-AgenticAssistant.chat(conversationId, msg)
-  └─ ConversationalSupervisor.chat(@MemoryId conversationId, @V("request") msg)   ← LangChain4j proxy
+AgenticAssistant.chat(RequestContext ctx, msg)
+  └─ ConversationalSupervisor.chat(@MemoryId conversationId, @V("request") msg,
+                                   @V("requestContext") ctx)                       ← LangChain4j proxy
        AgenticScope per conversationId (in memory)
        loop (≤ maxAgentsInvocations):
          PlannerAgent (supervisor model + chat memory) → {"agentName": X, "arguments": {"task": ...}}
@@ -75,7 +76,7 @@ Considered but not used:
 | `ModelProvider` | `OpenAiCompatibleModelProvider` (+ `OllamaModelProvider` in the sample) | Anthropic, Azure OpenAI, ABC-managed endpoints |
 | `CustomAgent` | `EchoCustomAgent` (sample) | ABC-integrated Java agents |
 | Memory | `chatMemoryProvider` → `MessageWindowChatMemory` (in-memory) | `MessageWindowChatMemory.builder().chatMemoryStore(...)` for persistence; `AgenticScopePersister.setStore(...)` for scopes |
-| Tools / MCP | not built | `AgentBuilder.tools(...)` / `toolProvider(...)` per specialist; `langchain4j-agentic-mcp` |
+| Tools / MCP | not built | Phase 2: `ToolSource` SPI + tag selectors (§9), `BeanToolSource`; later an MCP source |
 | Observability | `InvocationRecorder` | more `AgentListener`s; `AgentListener.forAiServiceListeners(...)` |
 
 ## 6. LangChain4j limitations and findings (not worked around silently)
@@ -178,7 +179,7 @@ Findings that drive the design:
 | **L1 Recent turns** | the last N turns verbatim (user message + final answer, no planner scratch) | rendered from L0 | none |
 | **L2 Rolling summary** | a short running summary of the turns older than L1 | the `default` model profile, after the turn has been answered, only when turns leave L1 | one call now and then |
 | **L3 Entity register** | entities discussed: `{type, id, name, lastTurn}` | Java, copied from the `entities` field of specialist envelopes | none |
-| **L4 Recall** | `conversation-history` sub-agent with `conversation.search(query)` and `conversation.getTurns(from, to)` over L0 | called when the **supervisor LLM** decides it needs an older detail | only when used |
+| **L4 Recall** | `conversation-history` sub-agent with `conversation_search(query)` and `conversation_get_turns(from, to)` over L0 | called when the **supervisor LLM** decides it needs an older detail | only when used |
 
 - Raw history is never thrown away: research on conversational memory finds search over preserved turns recalls
   facts better than summaries alone, so L2 and L3 are indexes, and L0 stays searchable through L4.
@@ -251,12 +252,12 @@ returns. The defenses, from source to supervisor:
 2. **No silent truncation.** An over-cap result says so:
    `{"truncated": true, "total": 214, "returned": 25, "nextCursor": "…", "hint": "narrow with filters"}`. The LLM
    decides whether to page or narrow.
-3. **Restorable offloading (optional in Phase 2).** Over-cap results are kept in a per-turn result store and
-   returned as a preview plus a `result://<id>` handle, readable with a generic `result.read(handle, cursor)` tool
+3. **Restorable offloading (deferred, not in Phase 2).** Over-cap results are kept in a per-turn result store and
+   returned as a preview plus a `result://<id>` handle, readable with a generic `result_read(handle, cursor)` tool
    (the Manus "restorable compression" pattern).
 4. **Bounded tool loop.** `limits.maxToolCalls` per specialist, through `maxSequentialToolsInvocations`. Clearing
-   old tool results inside the loop (Anthropic context editing) depends on whether `chatRequestTransformer` runs on
-   every tool round trip; to be verified at the start of Phase 2.
+   old tool results inside the loop (Anthropic context editing) isn't possible: `AgentBuilder` doesn't expose
+   `chatRequestTransformer`, so the loop is bounded by `maxToolCalls` and the result caps.
 5. **Condensed envelopes.** `specialist-response-v1` has a token cap and carries entity ids and evidence
    references, not raw data. An oversized envelope goes through the repair loop (the model shortens it); Java
    never truncates it.
@@ -311,3 +312,67 @@ for budgeting.
 - [Liu et al. – Lost in the Middle](https://arxiv.org/abs/2307.03172)
 - [MemGPT](https://arxiv.org/pdf/2310.08560), [SeCom](https://arxiv.org/pdf/2502.05589)
 - [LangChain4j SupervisorAgentService javadoc](https://docs.langchain4j.dev/apidocs/dev/langchain4j/agentic/supervisor/SupervisorAgentService.html)
+
+## 9. Tool binding (design agreed 2026-12-10, built in Phase 2)
+
+Agents never list tools by name. A hard-coded list can't follow a tool set that grows outside our code (ABC's
+embedded tools today, MCP servers later). Tools describe themselves; agents select by description.
+
+### 9.1 Tools carry tags in LangChain4j's own metadata
+
+`@Tool(metadata = "{…json…}")` is parsed into `ToolSpecification.metadata()` (`ToolSpecifications.getMetadata`)
+and is **not** sent to the LLM by default, so our keys stay private. ABC's embedded tools are already written
+with `@Tool`; their authors add:
+
+```java
+@Tool(name = "abc_get_project_health",
+      value = "Returns schedule, cost and issue health indicators for one project…",
+      metadata = """
+        {"abc.domain": "project", "abc.tags": ["health", "status"], "abc.sideEffect": "READ",
+         "abc.maxResultTokens": 1500}""")
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `abc.domain` | the module the tool belongs to (`project`, `timesheet`, `resource`, …) | none: the tool is catalogued but selected by no agent unless a name or tag selector matches |
+| `abc.tags` | finer topics | `[]` |
+| `abc.sideEffect` | `READ` or `WRITE` | `WRITE` (safe default); Phase 2 refuses WRITE tools |
+| `abc.maxResultTokens` | result cap for this tool | `agentic.tools.max-result-tokens` |
+
+An MCP server would deliver the same keys through `_meta`, which the LangChain4j MCP client copies into the same
+`ToolSpecification.metadata()` (`ToolSpecificationHelper.processMcpToolMetadata`), and the side effect through the
+standard `readOnlyHint` / `destructiveHint` annotations.
+
+### 9.2 Agents select
+
+```yaml
+tools:
+  include:
+    - domain: project
+    - tags: [timesheet]
+  exclude:
+    - name: "abc_get_project_audit*"
+  search: false      # true: LangChain4j toolSearchStrategy instead of exposing every match
+```
+
+- Per agent, a LangChain4j `ToolProvider` resolves the selector against the `ToolCatalog` on each call, so a new
+  matching tool reaches the agent with no definition change and no graph rebuild.
+- Java only narrows the set (by selector now, by user permissions in Phase 6). The specialist's LLM chooses the
+  tool and its arguments.
+- Startup logs (and `/health` reports from Phase 3) tools that no agent selects and selectors that match nothing,
+  naming the definition file. These are warnings: a missing tag or an empty domain must be visible, not fatal.
+- Result caps, the truncation marker, structured errors and `maxToolCalls` apply to every tool through one executor
+  wrapper.
+
+### 9.3 Sources
+
+| Source | Phase | Notes |
+|---|---|---|
+| `BeanToolSource`: `@Tool` beans in the Spring context | 2 | Our mock tools now; ABC's embedded tools in Phase 3, in-process, so they run as the logged-in user without an auth hop |
+| MCP servers (`McpToolProvider` with `filter(...)`, `toolWrapper(...)`, `toolNameMapper(...)`) | later (7.3) | Not built: no current user (decided 2026-12-10). ABC's own MCP endpoint must not be added as a source while its tools are read in-process, or every tool would be listed twice. |
+
+Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compatible APIs accept only
+`[a-zA-Z0-9_-]{1,64}`). The catalog rejects a duplicate name and names both sources.
+
+Open for the Phase 3 discovery: whether our configuration, imported into ABC's context, can see ABC's `@Tool`
+beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only relevant to external clients).

@@ -10,13 +10,24 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
 ## In scope
 
 ### 2.1 Tool foundation
-- Front matter gets `tools: [project.search, project.get, ...]`.
-- `ToolRegistry`: resolves tool names to tool implementations. Prefer LangChain4j's own
-  mechanisms: `@Tool` methods on Spring beans, `ToolSpecification`, and a `ToolProvider`
-  that builds the tool set per agent (and later per user). Check the 1.24.1 APIs.
-- Naming convention `<domain>.<action>` (e.g. `project.get`, `timesheet.search`). The
-  registry rejects duplicate names. Startup validation fails if an agent references an
-  unknown tool.
+- **Tools are not listed by name in agent definitions** (design: `ARCHITECTURE.md` §9,
+  agreed 2026-12-10). Tools describe themselves with tags in LangChain4j's
+  `@Tool(metadata = "{...}")` attribute, the same way ABC's embedded tools are written:
+  `abc.domain`, `abc.tags`, `abc.sideEffect`, optional `abc.maxResultTokens`.
+- Agent definitions declare a **selector**: `tools: {include: [{domain: project},
+  {tags: [timesheet]}], exclude: [{name: "abc_get_project_audit*"}], search: false}`.
+  A new tool with a matching tag reaches the agent with no definition change.
+- `ToolSource` SPI → `ToolCatalog`. Phase 2 has one source, `BeanToolSource`, which scans
+  `@Tool` beans in the Spring context (our mock tools now, ABC's embedded tools in Phase 3).
+  External MCP servers are out of scope; an MCP source can be added later behind the same
+  SPI (Phase 7.3) without changing agents or definitions.
+- Per agent, a LangChain4j `ToolProvider` resolves the selector against the catalog on each
+  call. `search: true` uses LangChain4j's `toolSearchStrategy(...)` instead of exposing all
+  matching tools.
+- Tool names follow ABC's style (`abc_get_project`, `abc_search_timesheets`), valid for
+  every LLM API. The catalog rejects duplicate names, naming both sources.
+- Startup logs, and later `/health` reports, tools that no agent selects and selectors that
+  match nothing (a warning naming the definition file, not a failure).
 - Tool descriptions are written for the LLM: what it does, when to use it, what the
   arguments mean.
 - Tool results are compact JSON (ids, names, statuses, key dates/amounts). Cap them with a
@@ -28,8 +39,9 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
   handling, so the agent can recover or explain. Never throw them at the user.
 - Per-agent `limits.maxToolCalls` enforced (default 5), using LangChain4j's
   `maxSequentialToolsInvocations`.
-- Every tool carries metadata `sideEffect: READ | WRITE`. In this phase only READ tools
-  exist; the registry refuses to register WRITE tools until Phase 5.
+- Every tool carries `abc.sideEffect: READ | WRITE` in its metadata. A tool without it is
+  treated as WRITE. In this phase only READ tools exist; the catalog refuses WRITE tools
+  until Phase 5.
 
 ### 2.2 ABC gateway SPI + mock
 - `AbcGateway` interface split by module (e.g. `ProjectGateway`, `TimeGateway`,
@@ -39,19 +51,22 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
   (several projects with tasks/milestones/health, time sheets incl. missing/rejected ones,
   resources with roles/skills/allocations, some overallocated).
 - Tools call the gateway only. No data logic in tool classes beyond mapping to compact JSON.
-- Initial READ tools (mock-backed): `project.search`, `project.get`, `project.tasks`,
-  `project.health`, `timesheet.search`, `timesheet.get`, `timesheet.missing`,
-  `resource.search`, `resource.allocation`, `resource.overallocated`.
+- Initial READ tools (mock-backed, written like ABC's embedded tools): `abc_search_projects`,
+  `abc_get_project`, `abc_get_project_tasks`, `abc_get_project_health`,
+  `abc_search_timesheets`, `abc_get_timesheet`, `abc_get_missing_timesheets`,
+  `abc_search_resources`, `abc_get_resource_allocation`, `abc_get_overallocated_resources`.
 
 ### 2.3 Skills
 - Layout: `skills/<name>/SKILL.md` with front matter `name` + `description` and a
   Markdown body of instructions. Optional extra reference files can sit in the same folder.
 - Agents list `skills: [...]` in front matter. Validation fails on unknown skills.
 - Progressive disclosure: the agent's system prompt contains only each listed skill's
-  `name: description`. A `load_skill(name)` tool returns the full body, and only for
+  `name: description`. An `activate_skill` tool returns the full body, and only for
   skills listed for that agent.
-- First check whether LangChain4j 1.24.1 has built-in skills support. If it does, use it
-  and adapt the file format to it.
+- Built on `langchain4j-skills:1.24.1-beta34` (decided 2026-12-10): `ClassPathSkillLoader`,
+  `FileSystemSkillLoader`, a per-agent `Skills.from(subset)`, `formatAvailableSkills()` and
+  `toolProvider()` (`activate_skill`, `read_skill_resource`). The preamble wording lives in
+  `prompts/skills-preamble.md`.
 - Sample skills: `abc-response-style` (formatting, tables, units, periods, no made-up
   data), `project-health-rules` (how to read health indicators), `timesheet-policies`.
 
@@ -113,7 +128,7 @@ Design: `ARCHITECTURE.md` §8 (agreed 2026-12-10). Summary:
   `prompts/conversation-summary.md`.
 - **Entity register (L3):** built by Java from envelope `entities`; no LLM.
 - **Recall (L4):** `conversation-history` sub-agent (definition file) with
-  `conversation.search(query)` (lexical in this phase) and `conversation.getTurns(from, to)`.
+  `conversation_search(query)` (lexical in this phase) and `conversation_get_turns(from, to)`.
   The supervisor LLM decides when to call it.
 - **Per-turn supervisor context:** drop `supervisorBuilder.supervisorContext(...)`; declare
   `@V("supervisorContext")` on `ConversationalSupervisor` and pass the rendered context on
@@ -140,15 +155,15 @@ Design: `ARCHITECTURE.md` §8.5–8.6.
 - Token counting through LangChain4j's `TokenCountEstimator`; chars/4 where the model has no
   tokenizer.
 - Log token usage per call through `ChatModelListener`, so budgets can be tuned with data.
-- Optional: restorable offloading of over-cap tool results (`result://<id>` handle plus a
-  generic `result.read(handle, cursor)` tool). Build only if 2.1–2.8 are done.
+- Not in Phase 2: restorable offloading of over-cap tool results (`result://<id>` handle plus a
+  generic `result_read(handle, cursor)` tool). Deferred: not in Phase 2 (decided 2026-12-10).
 
-### Verify first (before coding 2.8–2.9)
-- Does `chatRequestTransformer` run on every tool round trip of a specialist (needed to clear
-  old tool results inside the loop)? If not, rely on `maxToolCalls` and result caps.
-- Which `TokenCountEstimator` implementations ship in 1.24.1.
-- User text containing `{{` inside rendered context data doesn't break LangChain4j's
-  `PromptTemplate`.
+### Verified before coding (2026-12-10)
+- `chatRequestTransformer` is not exposed on `AgentBuilder`, so old tool results can't be
+  cleared inside a specialist's loop; `maxToolCalls` and result caps bound it instead.
+- `OpenAiTokenCountEstimator` (o200k, `jtokkit` already on the classpath) is available;
+  approximate for non-OpenAI models, enough for budgeting.
+- `PromptTemplate` renders in one pass with escaped values, so `{{` in user text is safe.
 
 ## Out of scope
 ABC integration, HTTP/SSE, storage (the transcript is in memory; persistence is Phase 4),
@@ -156,14 +171,16 @@ write tools, guardrails, MCP, UI, embedding-based recall (Phase 7), a separate c
 summarizer profile.
 
 ## Acceptance criteria
-1. "What's the health of project Apollo?" → project specialist calls `project.health`, and
+1. "What's the health of project Apollo?" → project specialist calls `abc_get_project_health`, and
    the answer matches the mock data.
 2. "Who is overallocated next month and are they on Apollo?" → resource + project.
 3. "Did I submit last week's timesheet?" uses the page/user context correctly.
 4. Asking about data that doesn't exist gets "not found", not made-up data.
 5. Editing a specialist's `.md` in the watched folder changes behavior with no restart. A
    broken edit keeps the previous graph working and logs the error.
-6. An agent referencing an unknown tool or skill fails validation with the file name.
+6. An agent referencing an unknown skill fails validation with the file name. A tool selector
+   that matches no tool logs a warning naming the file. A new tool bean tagged with a selected
+   domain reaches the agent with no definition change (unit test).
 7. A model without native structured output still produces valid envelopes (fallback path tested).
 8. Unit tests: registry, skills loading/restriction, envelope validation/repair, composite
    source override, reload swap. `@Tag("llm")` routing tests extended with tool cases.

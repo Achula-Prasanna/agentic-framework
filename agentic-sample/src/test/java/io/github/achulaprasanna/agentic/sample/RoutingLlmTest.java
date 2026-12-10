@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.achulaprasanna.agentic.AgenticAssistant;
 import io.github.achulaprasanna.agentic.AssistantReply;
+import io.github.achulaprasanna.agentic.context.RequestContext;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -50,7 +51,8 @@ class RoutingLlmTest {
     @ParameterizedTest(name = "{0} -> {1}")
     @MethodSource("cases")
     void routes(String message, Set<String> expectedAgents) {
-        AssistantReply reply = assistant.chat(UUID.randomUUID().toString(), message);
+        AssistantReply reply = assistant.chat(
+                RequestContext.of(UUID.randomUUID().toString(), ConsoleChatDemo.DEMO_USER), message);
         System.out.println(message + "\n  -> " + reply.invokedAgents() + "\n  " + reply.answer());
 
         assertThat(Set.copyOf(reply.invokedAgents())).isEqualTo(expectedAgents);

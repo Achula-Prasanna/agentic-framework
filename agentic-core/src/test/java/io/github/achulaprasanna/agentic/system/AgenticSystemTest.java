@@ -2,9 +2,13 @@ package io.github.achulaprasanna.agentic.system;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static io.github.achulaprasanna.agentic.support.TestUsers.request;
 
 import io.github.achulaprasanna.agentic.AgenticAssistant;
 import io.github.achulaprasanna.agentic.AssistantReply;
+import io.github.achulaprasanna.agentic.context.PageContext;
+import io.github.achulaprasanna.agentic.context.RequestContext;
+import io.github.achulaprasanna.agentic.support.TestUsers;
 import io.github.achulaprasanna.agentic.definition.AgentDefinition;
 import io.github.achulaprasanna.agentic.definition.DefinitionException;
 import io.github.achulaprasanna.agentic.spring.EnableAgenticFramework;
@@ -30,6 +34,8 @@ import org.springframework.core.env.MapPropertySource;
 class AgenticSystemTest {
 
     static final List<String> ECHO_CALLS = new CopyOnWriteArrayList<>();
+    /** The RequestContext the echo agent found in the scope, one entry per echo call. */
+    static final List<Object> ECHO_CONTEXTS = new CopyOnWriteArrayList<>();
 
     @Configuration
     @EnableAgenticFramework
@@ -43,6 +49,7 @@ class AgenticSystemTest {
         CustomAgent testEcho() {
             return (task, scope) -> {
                 ECHO_CALLS.add(task);
+                ECHO_CONTEXTS.add(scope.readState(RequestContext.SCOPE_KEY));
                 return "echo: " + task;
             };
         }
@@ -67,6 +74,7 @@ class AgenticSystemTest {
     @AfterEach
     void close() {
         ECHO_CALLS.clear();
+        ECHO_CONTEXTS.clear();
         if (ctx != null) {
             ctx.close();
         }
@@ -107,7 +115,7 @@ class AgenticSystemTest {
                 """
                 {"agentName": "done", "arguments": {"response": "Apollo: live data is not connected yet."}}""");
 
-        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat("c1", "What's the status of project Apollo?");
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "What's the status of project Apollo?");
 
         assertThat(reply.answer()).isEqualTo("Apollo: live data is not connected yet.");
         assertThat(reply.invokedAgents()).containsExactly("alpha");
@@ -129,7 +137,7 @@ class AgenticSystemTest {
         model("default").plan("""
                 {"agentName": "done", "arguments": {"response": "Hi! How can I help?"}}""");
 
-        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat("c1", "Hi!");
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "Hi!");
 
         assertThat(reply.answer()).isEqualTo("Hi! How can I help?");
         assertThat(reply.invokedAgents()).isEmpty();
@@ -145,7 +153,7 @@ class AgenticSystemTest {
                 """
                 {"agentName": "done", "arguments": {"response": "echo said ping"}}""");
 
-        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat("c1", "echo ping");
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "echo ping");
 
         assertThat(ECHO_CALLS).containsExactly("ping");
         assertThat(reply.invokedAgents()).containsExactly("echo");
@@ -163,7 +171,7 @@ class AgenticSystemTest {
                 """
                 {"agentName": "done", "arguments": {"response": "combined"}}""");
 
-        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat("c1", "Apollo status and my timesheets");
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "Apollo status and my timesheets");
 
         assertThat(reply.invokedAgents()).containsExactly("alpha", "beta");
         assertThat(reply.answer()).isEqualTo("combined");
@@ -179,7 +187,7 @@ class AgenticSystemTest {
                 """
                 {"agentName": "alpha", "arguments": {"task": "two"}}""");
 
-        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat("c1", "loop");
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "loop");
 
         assertThat(reply.invokedAgents()).containsExactly("alpha", "alpha");
         // when the limit is hit, LangChain4j returns the last sub-agent response (not a supervisor summary)
@@ -194,17 +202,56 @@ class AgenticSystemTest {
 
         planner.plan("""
                 {"agentName": "done", "arguments": {"response": "noted"}}""");
-        assistant.chat("conv-A", "My project is Apollo");
+        assistant.chat(request("conv-A"), "My project is Apollo");
         planner.plan("""
                 {"agentName": "done", "arguments": {"response": "ok"}}""");
-        assistant.chat("conv-A", "What is its status?");
+        assistant.chat(request("conv-A"), "What is its status?");
         planner.plan("""
                 {"agentName": "done", "arguments": {"response": "ok"}}""");
-        assistant.chat("conv-B", "What is its status?");
+        assistant.chat(request("conv-B"), "What is its status?");
 
         List<ChatRequest> calls = planner.requests();
         assertThat(userTexts(calls.get(1))).anyMatch(t -> t.contains("My project is Apollo"));
         assertThat(userTexts(calls.get(2))).noneMatch(t -> t.contains("My project is Apollo"));
+    }
+
+    @Test
+    void requestContextOfEachTurnReachesTheAgentsThroughTheScope() {
+        start(Map.of());
+        ScriptedChatModel planner = model("default");
+        AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+        RequestContext onProject = request("c1").withPage(new PageContext("project", "30123"));
+        RequestContext noPage = request("c1");
+
+        planner.plan(
+                """
+                {"agentName": "echo", "arguments": {"task": "one"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "ok"}}""");
+        assistant.chat(onProject, "echo one");
+        planner.plan(
+                """
+                {"agentName": "echo", "arguments": {"task": "two"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "ok"}}""");
+        assistant.chat(noPage, "echo two");
+
+        // the second turn sees its own context, not the page of the first turn
+        assertThat(ECHO_CONTEXTS).containsExactly(onProject, noPage);
+        assertThat(((RequestContext) ECHO_CONTEXTS.get(0)).user()).isEqualTo(TestUsers.PAT);
+    }
+
+    @Test
+    void requestContextIsNotShownToThePlanner() {
+        start(Map.of());
+        model("default").plan("""
+                {"agentName": "done", "arguments": {"response": "hi"}}""");
+
+        ctx.getBean(AgenticAssistant.class)
+                .chat(request("c1").withPage(new PageContext("project", "30123")), "Hi!");
+
+        // Phase 2 step 1 only plumbs the context; it reaches the supervisor prompt through context contributors
+        assertThat(model("default").requests().get(0).messages().toString()).doesNotContain("30123");
     }
 
     @Test

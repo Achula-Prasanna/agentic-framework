@@ -1,5 +1,6 @@
 package io.github.achulaprasanna.agentic;
 
+import io.github.achulaprasanna.agentic.context.RequestContext;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import java.util.Map;
@@ -39,14 +40,22 @@ public class AgenticAssistant implements AutoCloseable {
         this.limits = limits;
     }
 
-    public AssistantReply chat(String conversationId, String userMessage) {
-        Objects.requireNonNull(conversationId, "conversationId");
+    /**
+     * Runs one chat turn.
+     *
+     * @param context     who is asking, in which conversation, from which page
+     * @param userMessage the user's message, passed to the supervisor unchanged
+     */
+    public AssistantReply chat(RequestContext context, String userMessage) {
+        Objects.requireNonNull(context, "context");
         Objects.requireNonNull(userMessage, "userMessage");
+        String conversationId = context.conversationId();
         ReentrantLock lock = conversationLocks.computeIfAbsent(conversationId, k -> new ReentrantLock());
         lock.lock();
         try {
             system.recorder().reset(conversationId);
-            Future<String> call = executor.submit(() -> system.supervisor().chat(conversationId, userMessage));
+            Future<String> call = executor.submit(
+                    () -> system.supervisor().chat(conversationId, userMessage, context));
             try {
                 String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
                 return new AssistantReply(answer, system.recorder().drain(conversationId));
