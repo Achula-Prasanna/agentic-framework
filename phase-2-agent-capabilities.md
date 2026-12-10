@@ -20,11 +20,14 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
 - Tool descriptions are written for the LLM: what it does, when to use it, what the
   arguments mean.
 - Tool results are compact JSON (ids, names, statuses, key dates/amounts). Cap them with a
-  configurable max result size; paginate lists.
+  configurable max result size; paginate lists. Details in 2.9 and `ARCHITECTURE.md` §8.5:
+  `maxResultTokens` in tool metadata (default `agentic.tools.max-result-tokens=2000`),
+  `limit`/`cursor` pagination, and an explicit truncation marker
+  (`truncated`, `total`, `returned`, `nextCursor`, `hint`); never truncate silently.
 - Tool errors go back to the LLM as a structured error, using LangChain4j's tool-error
   handling, so the agent can recover or explain. Never throw them at the user.
-- Per-agent `limits.maxToolCalls` enforced, using LangChain4j's sequential tool invocation
-  limit if available.
+- Per-agent `limits.maxToolCalls` enforced (default 5), using LangChain4j's
+  `maxSequentialToolsInvocations`.
 - Every tool carries metadata `sideEffect: READ | WRITE`. In this phase only READ tools
   exist; the registry refuses to register WRITE tools until Phase 5.
 
@@ -65,6 +68,10 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
   passes sub-agent output: `outputKey` / `AgenticScope`). Update the supervisor prompt so
   it uses `status`: re-route on `cannot_handle`, ask the user on `needs_info`, and never
   present `assumptions` as facts.
+- The envelope has a token cap (`agentic.envelope.max-tokens=800`) because each one is copied
+  into the planner's next step. It carries entity ids and evidence references, not raw tool
+  data. An oversized envelope goes through the same repair loop (the model condenses it);
+  Java never truncates it.
 
 ### 2.5 Filesystem definitions + hot reload
 - `FileSystemDefinitionSource` (configurable directory) plus a `CompositeDefinitionSource`:
@@ -76,21 +83,77 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
 - Each definition gets a version (front matter `version`) plus a content hash. The
   facade's reply includes the graph version used.
 - Make it possible to disable hot reload by config (for production).
+- Conversation memory (2.8) lives outside the agent graph, so a graph swap keeps every
+  conversation's transcript, summary and entity register. Only the planner's scratch memory
+  starts fresh.
 
 ### 2.6 Request context plumbing
 - `AgenticAssistant.chat(RequestContext ctx, String message)`, where `RequestContext`
   holds `conversationId`, `UserContext` (userId, displayName, locale), and an optional
   `PageContext` (entityType, entityId). Pass this through to tools. The page context goes
-  into the supervisor's context as data. No identity resolution yet; the demo uses a fixed
-  test user.
+  into the supervisor's context as data (through the `page` contributor, 2.8). No identity
+  resolution yet; the demo uses a fixed test user. `UserContext` also carries the timezone,
+  so the context can state today's date.
 
 ### 2.7 Update the sample agents
 - `project-`, `time-` and `resource-specialist` get their mock tools and skills. Their
   prompts now say to use the tools, cite entities, and never make up data.
 - Keep `echo-custom` working.
+- Add `conversation-history` (2.8) and `prompts/conversation-summary.md`.
+
+### 2.8 Conversation memory and supervisor context
+Design: `ARCHITECTURE.md` §8 (agreed 2026-12-10). Summary:
+- **Transcript (L0):** a `ConversationTranscript` SPI with an in-memory implementation
+  (persisted in Phase 4). Stores per turn: user message, final answer, agents invoked,
+  envelopes/entities, timestamps.
+- **Recent turns (L1):** last `agentic.memory.recent-turns=6` turns verbatim, trimmed by the
+  context budget.
+- **Rolling summary (L2):** updated by the `default` model profile after the turn is answered,
+  only when turns leave L1, capped at `agentic.memory.summary-max-tokens=400`. The prompt is
+  `prompts/conversation-summary.md`.
+- **Entity register (L3):** built by Java from envelope `entities`; no LLM.
+- **Recall (L4):** `conversation-history` sub-agent (definition file) with
+  `conversation.search(query)` (lexical in this phase) and `conversation.getTurns(from, to)`.
+  The supervisor LLM decides when to call it.
+- **Per-turn supervisor context:** drop `supervisorBuilder.supervisorContext(...)`; declare
+  `@V("supervisorContext")` on `ConversationalSupervisor` and pass the rendered context on
+  every call.
+- **Context template:** the supervisor definition's body is a template. A
+  `ContextContributor` SPI (Spring beans) supplies named blocks (`user`, `page`,
+  `recentTurns`, `summary`, `entities`), inserted with `{{context: name}}`, resolved like
+  `{{include: name}}`. Every block is labelled as data. Order: policy, conversation data,
+  newest turn last.
+- **Planner memory:** token window (`agentic.memory.planner-max-tokens=2000`, replacing
+  `agentic.memory.max-messages`) with `alwaysKeepSystemMessageFirst(true)`.
+- **Scope hygiene:** a `beforeCall` hook clears `task` and every definition's `outputKey` at
+  the start of each turn (key list derived from the definitions).
+- **Specialists stay stateless:** no chat memory; they get their prompt, skills, date/locale,
+  and the supervisor's `task`.
+
+### 2.9 Context budgets
+Design: `ARCHITECTURE.md` §8.5–8.6.
+- Model profiles gain `contextWindow` and `maxOutputTokens`. Startup validation fails, naming
+  the file, if an agent's budgets don't fit the profile it uses.
+- `agentic.context.max-tokens=3000` for the supervisor context. When over budget, trim in a
+  fixed order: older verbatim turns, oldest entity-register entries, then the summary down
+  to its cap. User, page, date and policy are never cut.
+- Token counting through LangChain4j's `TokenCountEstimator`; chars/4 where the model has no
+  tokenizer.
+- Log token usage per call through `ChatModelListener`, so budgets can be tuned with data.
+- Optional: restorable offloading of over-cap tool results (`result://<id>` handle plus a
+  generic `result.read(handle, cursor)` tool). Build only if 2.1–2.8 are done.
+
+### Verify first (before coding 2.8–2.9)
+- Does `chatRequestTransformer` run on every tool round trip of a specialist (needed to clear
+  old tool results inside the loop)? If not, rely on `maxToolCalls` and result caps.
+- Which `TokenCountEstimator` implementations ship in 1.24.1.
+- User text containing `{{` inside rendered context data doesn't break LangChain4j's
+  `PromptTemplate`.
 
 ## Out of scope
-ABC integration, HTTP/SSE, storage, write tools, guardrails, MCP, UI.
+ABC integration, HTTP/SSE, storage (the transcript is in memory; persistence is Phase 4),
+write tools, guardrails, MCP, UI, embedding-based recall (Phase 7), a separate cheap
+summarizer profile.
 
 ## Acceptance criteria
 1. "What's the health of project Apollo?" → project specialist calls `project.health`, and
@@ -104,3 +167,16 @@ ABC integration, HTTP/SSE, storage, write tools, guardrails, MCP, UI.
 7. A model without native structured output still produces valid envelopes (fallback path tested).
 8. Unit tests: registry, skills loading/restriction, envelope validation/repair, composite
    source override, reload swap. `@Tag("llm")` routing tests extended with tool cases.
+9. After 10+ turns, asking about something from turn 2 is answered correctly, either from the
+   summary/entity register or by the supervisor calling `conversation-history` (`@Tag("llm")`).
+10. "What about that project?" right after discussing Apollo resolves to Apollo's id in the
+    specialist's `task`.
+11. The supervisor context changes every turn, the planner memory keeps exactly one system
+    message in first position, and turn keys from the previous turn are gone (unit tests).
+12. A specialist call contains only its system prompt and the current `task` (unit test).
+13. The rendered supervisor context never exceeds `agentic.context.max-tokens`, and trimming
+    follows the fixed order (unit test).
+14. An over-cap tool result returns the truncation marker and the agent can page with
+    `nextCursor` (unit test with the scripted model).
+15. Startup fails with the file name when budgets don't fit a profile's `contextWindow`.
+16. A hot-reload swap keeps the conversation's transcript, summary and entity register.

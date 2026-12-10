@@ -50,8 +50,10 @@ Add a section to `docs/abc-integration-discovery.md`, then **stop for approval**
   model profile (configurable).
 
 ### 4.5 Long conversations
-- Memory window per agent. Check whether LangChain4j offers summarizing memory; use it if
-  so, otherwise implement simple summarization on a cheap model profile.
+- The memory layers, rolling summary and recall agent are built in Phase 2
+  (`ARCHITECTURE.md` §8; LangChain4j 1.24.1 has no summarizing `ChatMemory`). In this phase,
+  persist the Phase 2 `ConversationTranscript`, summary and entity register through
+  `ConversationStore`, so they survive restarts. Revisit the summarizer model profile here.
 - Retention policy config (e.g. delete conversations older than N days) with a
   scheduled cleanup.
 

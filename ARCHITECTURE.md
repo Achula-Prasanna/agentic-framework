@@ -97,14 +97,17 @@ Considered but not used:
    each built supervisor, so a rebuild also drops in-memory conversations unless memory and scopes are
    persisted.
 5. **The supervisor context is written with `writeStateIfAbsent`.** It's stored once per conversation scope, so
-   a changed prompt only applies to new conversations, or after a restart.
+   a changed prompt only applies to new conversations, or after a restart. *Phase 2 passes it on every call
+   instead (§8.1).*
 6. **Scopes and memories are never evicted** in Phase 1. One AgenticScope and one chat memory are kept per
    conversation id for the life of the process. `ConversationalSupervisor.evictAgenticScope(id)` exists for a
    later session-end hook.
 7. **Scope state carries over between turns** in the same conversation (for example the previous `task`). The
-   supervisor always passes a fresh `task`, so this is harmless today.
+   supervisor always passes a fresh `task`, so this is harmless today. *Phase 2 clears the turn keys at the start
+   of each turn (§8.3).*
 8. **Memory window vs. delegation steps.** The planner's memory holds its own JSON steps. A turn with two
-   delegations uses about six messages, so `max-messages=20` covers roughly the last three turns.
+   delegations uses about six messages, so `max-messages=20` covers roughly the last three turns. *Phase 2 moves
+   conversation continuity out of the planner memory into memory layers (§8.2).*
 9. **System prompts go through LangChain4j's `PromptTemplate`**, so a literal `{{x}}` in an agent prompt would
    be read as a variable. The validator rejects leftover `{{` after includes are resolved.
 10. **The LLM sees agent ids with a suffix** such as `project-specialist$0`, which LangChain4j assigns. It
@@ -129,3 +132,182 @@ Considered but not used:
   1.24.1, Jackson 3 and JUnit 6, so the framework runs on JDK 17, 21 and 25. No Java 21+ APIs are used (for
   example, `AgenticAssistant` uses a platform-thread pool rather than virtual threads). Builds compile with
   `-parameters`.
+
+## 8. Conversation memory and supervisor context (design agreed 2026-12-10, built in Phase 2)
+
+This section answers two questions: how a long conversation stays usable, and what the supervisor receives on each
+request. Every LangChain4j behaviour named here was checked against the 1.24.1 / 1.24.1-beta34 sources, and the
+behaviours marked *(spike)* were confirmed by a throwaway test with a scripted model.
+
+### 8.1 What LangChain4j gives the supervisor
+
+On every planning step `SupervisorPlanner` calls `PlannerAgent` with:
+
+| Part | Source | Ours to change? |
+|---|---|---|
+| System prompt ("planner expert … rely only on the agents … return `done`") | fixed in `PlannerAgent` | no |
+| `{{agents}}`: one card per sub-agent (id, description, arguments) | our definition files | yes, the descriptions are the routing contract |
+| `{{supervisorContext}}`, appended to the system prompt inside LangChain4j's sentence *"Use the following supervisor context to better understand constraints, policies or preferences when creating the plan '…'"* | scope key `supervisorContext` | yes, per call |
+| User message *"The user request is '…'. The last received response is '…'"* | scope key `request` + the last sub-agent output | `request` yes (`requestGenerator` exists, not needed) |
+| Chat memory | `chatMemoryProvider` | yes |
+
+Findings that drive the design:
+
+- The planner's chat memory is **planning scratch, not a conversation log** *(spike)*. A turn with two delegations
+  adds 6 messages (3 "request + last response" user messages, 3 JSON decisions). Each specialist output is copied
+  into the next step, so one such turn with a 1.5 KB envelope costs about 1,050 tokens. The user-facing answer
+  only exists inside the `done` JSON.
+- `SupervisorContextStrategy.SUMMARIZATION` summarizes the *sub-agent invocations of the current scope* with an
+  extra LLM call on every planning step. It does not summarize the user conversation, so it is not used.
+- `supervisorBuilder.supervisorContext(...)` writes the context with `writeStateIfAbsent`, once per conversation
+  (limitation 6.5). A `@V("supervisorContext")` parameter on `ConversationalSupervisor` instead sets it on every
+  call, and `null` removes it *(spike)*.
+- `MessageWindowChatMemory` replaces a changed system message instead of adding a second one, but by default puts
+  the new one at the **end** of the memory *(spike)*. `alwaysKeepSystemMessageFirst(true)` keeps it first
+  *(spike)*; some providers reject a system message that isn't first.
+- Specialists built with `agentBuilder()` and no `chatMemoryProvider` receive exactly their system message and the
+  current `task` *(spike)*.
+- `beforeCall` on the supervisor builder runs after the call arguments are written to the scope, and
+  `writeState(key, null)` removes a key *(spike)*.
+
+### 8.2 Memory layers
+
+| Layer | Holds | Written by | LLM cost |
+|---|---|---|---|
+| **L0 Transcript** (source of truth) | every turn: user message, final answer, agents invoked, entities and envelopes, timestamps | Java, after each turn | none |
+| **L1 Recent turns** | the last N turns verbatim (user message + final answer, no planner scratch) | rendered from L0 | none |
+| **L2 Rolling summary** | a short running summary of the turns older than L1 | the `default` model profile, after the turn has been answered, only when turns leave L1 | one call now and then |
+| **L3 Entity register** | entities discussed: `{type, id, name, lastTurn}` | Java, copied from the `entities` field of specialist envelopes | none |
+| **L4 Recall** | `conversation-history` sub-agent with `conversation.search(query)` and `conversation.getTurns(from, to)` over L0 | called when the **supervisor LLM** decides it needs an older detail | only when used |
+
+- Raw history is never thrown away: research on conversational memory finds search over preserved turns recalls
+  facts better than summaries alone, so L2 and L3 are indexes, and L0 stays searchable through L4.
+- L4 is a sub-agent because the LangChain4j supervisor can only delegate to agents, not call tools.
+  Search is lexical in Phase 2 and moves to an `EmbeddingStoreContentRetriever` in Phase 7 behind the same tools.
+- The summarizer prompt (`prompts/conversation-summary.md`) and the recall agent's definition
+  (`agents/conversation-history.md`) are files. Java never decides what is relevant.
+- Phase 2 keeps L0 in memory behind an SPI. Phase 4 persists it (`ConversationStore`) together with L2.
+
+### 8.3 Who sees what
+
+The supervisor owns the conversation. Specialists get a need-to-know brief. This is the orchestrator-worker
+pattern (Anthropic's multi-agent research system, OpenAI Agents SDK agents-as-tools, Google ADK
+`include_contents='none'`), as opposed to a shared transcript (handoffs, group chat).
+
+| Information | Supervisor | Specialists | `conversation-history` | Summarizer |
+|---|---|---|---|---|
+| L0 transcript | no | no | through its tools only | only the turns being compacted |
+| L1 recent turns | yes | no | no | no |
+| L2 summary | yes | no | no | yes (updates it) |
+| L3 entity register | yes | no (the supervisor puts the needed ids in `task`) | no | no |
+| User, locale, timezone, today's date | yes | date, locale, timezone in the prompt; identity reaches **tools** through `RequestContext` | yes | no |
+| Page context | yes | no (the supervisor puts it in `task` when relevant) | no | no |
+| Private chat memory | planning steps, small token window | none across calls; the tool loop lives inside one call | none | none |
+| AgenticScope | read/write | `task` in, envelope out | same | n/a |
+
+Why specialists keep no conversation memory: answers come only from the brief and tool results (CLAUDE.md
+rule 9), a specialist never sees data from another module that the user's permissions or a residency rule
+might not allow (Phase 6), and only one agent pays for conversation context. The cost is that the supervisor must
+write complete briefs; `needs_info` in the envelope and the routing evals cover that.
+
+The AgenticScope is per-turn scratch, not memory: a `beforeCall` hook clears the turn keys at the start of each
+turn (`task` plus every definition's `outputKey`, taken from the definitions, not hard-coded), which removes
+limitation 6.7.
+
+### 8.4 What the supervisor receives on each request
+
+| Slot | Content | Changes |
+|---|---|---|
+| Fixed system prompt | LangChain4j's planner prompt | never |
+| Agent cards | descriptions from the definition files | on hot reload |
+| `supervisorContext` | the supervisor definition's body, used as a **template**, rendered per turn with policy text and data blocks | every turn |
+| `request` | the user's message, unchanged | every turn |
+| Planner memory | this turn's steps plus a small token window of earlier steps, system message kept first | every step |
+| Last response | the specialist's `specialist-response-v1` envelope | every step |
+
+Data blocks, each labelled as data and never as instructions: user (name, locale, timezone, **today's date**, so
+"last week" can be resolved), page context, L2 summary, L3 entity register, L1 recent turns, and a note that the
+recall agent exists for older details.
+
+Mechanism: a `ContextContributor` SPI. Each Spring bean contributes one named block (`user`, `page`,
+`recentTurns`, `summary`, `entities`). The template decides which blocks appear, in which order and with which
+wording, through a `{{context: name}}` directive resolved like `{{include: name}}`. A new kind of context (for
+example security groups in Phase 3) is a new contributor bean, with no change to the builder. Layout follows
+"Lost in the Middle": policy first, conversation data next, newest turn last, and the user's request comes last
+as LangChain4j's user message.
+
+Routing reliability rests on precise agent descriptions, the envelope `status` (re-route on `cannot_handle`,
+ask on `needs_info`) and the `@Tag("llm")` routing tests, which grow into the Phase 8 evals. If the evals show the
+fixed planner prompt is the limit, the next step is a custom `Planner` through LangChain4j's planner SPI with our
+own prompt in a file, taken only with test evidence (limitation 6.2).
+
+### 8.5 Budgets and large tool results
+
+Raw tool results never reach the supervisor: tool calls happen inside the specialist's call and only the envelope
+returns. The defenses, from source to supervisor:
+
+1. **Tools return little.** Compact JSON, filters, `limit`/`cursor` pagination, an optional
+   `detail: summary | full` argument, and `maxResultTokens` in each tool's metadata (framework default).
+2. **No silent truncation.** An over-cap result says so:
+   `{"truncated": true, "total": 214, "returned": 25, "nextCursor": "…", "hint": "narrow with filters"}`. The LLM
+   decides whether to page or narrow.
+3. **Restorable offloading (optional in Phase 2).** Over-cap results are kept in a per-turn result store and
+   returned as a preview plus a `result://<id>` handle, readable with a generic `result.read(handle, cursor)` tool
+   (the Manus "restorable compression" pattern).
+4. **Bounded tool loop.** `limits.maxToolCalls` per specialist, through `maxSequentialToolsInvocations`. Clearing
+   old tool results inside the loop (Anthropic context editing) depends on whether `chatRequestTransformer` runs on
+   every tool round trip; to be verified at the start of Phase 2.
+5. **Condensed envelopes.** `specialist-response-v1` has a token cap and carries entity ids and evidence
+   references, not raw data. An oversized envelope goes through the repair loop (the model shortens it); Java
+   never truncates it.
+6. **Lean transcript.** L0 stores answers and envelopes; tool payloads are reached again through the recall agent,
+   never replayed into context.
+
+Choosing the numbers. No paper gives a correct budget; the evidence (Chroma "Context Rot", Liu et al. "Lost in the
+Middle", Anthropic's context-engineering guidance) says quality falls as context grows, even far below the model's
+limit, so the rule is the smallest context that keeps quality:
+
+1. **Fit by arithmetic.** Model profiles gain `contextWindow` and `maxOutputTokens`. At startup the validator
+   checks that the budgets of every agent fit the profile it uses and fails fast with the file name. Supervisor on
+   an 8k model: fixed prompt ~370 (measured) + 8 agent cards ~800 + context 3,000 + planner memory ~2,000 + one
+   envelope ≤800 + output reserve ~500 ≈ 7.5k.
+2. **Tune by measurement.** Token usage per call is logged through `ChatModelListener`; routing evals run at
+   several budgets (e.g. 1.5k / 3k / 6k) and we keep the smallest one without an accuracy drop.
+3. **Fixed trimming order inside the budget:** older verbatim turns first (the summary covers them), then the
+   oldest entity-register entries, then the summary down to its cap. User, page, date and policy are never cut.
+
+Token counts use LangChain4j's `TokenCountEstimator`; for models without a tokenizer a chars/4 estimate is enough
+for budgeting.
+
+### 8.6 Defaults (all configurable)
+
+| Property | Default |
+|---|---|
+| `agentic.context.max-tokens` (supervisor context) | `3000` |
+| `agentic.memory.recent-turns` | `6` (trimmed by the budget) |
+| `agentic.memory.summary-max-tokens` | `400` |
+| `agentic.memory.summary-model` | `default` |
+| `agentic.memory.planner-max-tokens` | `2000` (replaces `agentic.memory.max-messages`) |
+| `agentic.envelope.max-tokens` | `800` |
+| `agentic.tools.max-result-tokens` | `2000` (per tool, overridable in tool metadata) |
+| `limits.maxToolCalls` (definition front matter) | `5` |
+
+### 8.7 Decisions
+
+| Decision | Choice |
+|---|---|
+| Recall as a sub-agent | accepted |
+| Summarizer model | the `default` profile; no separate cheap profile in Phase 2 |
+| Supervisor context budget | 3,000 tokens to start, tuned with evals |
+
+### 8.8 Sources
+
+- [Anthropic – Writing effective tools for agents](https://anthropic.com/engineering/writing-tools-for-agents)
+- [Anthropic – Context management](https://www.anthropic.com/news/context-management) and
+  [context editing docs](https://platform.claude.com/docs/en/build-with-claude/context-editing)
+- [Anthropic – Multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)
+- [Manus – Context engineering lessons](https://manus.im/blog/Context-Engineering-for-AI-Agents-Lessons-from-Building-Manus)
+- [Chroma – Context Rot](https://trychroma.com/research/context-rot)
+- [Liu et al. – Lost in the Middle](https://arxiv.org/abs/2307.03172)
+- [MemGPT](https://arxiv.org/pdf/2310.08560), [SeCom](https://arxiv.org/pdf/2502.05589)
+- [LangChain4j SupervisorAgentService javadoc](https://docs.langchain4j.dev/apidocs/dev/langchain4j/agentic/supervisor/SupervisorAgentService.html)
