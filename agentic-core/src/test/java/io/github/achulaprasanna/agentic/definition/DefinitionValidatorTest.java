@@ -3,6 +3,8 @@ package io.github.achulaprasanna.agentic.definition;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.achulaprasanna.agentic.tool.ToolCriterion;
+import io.github.achulaprasanna.agentic.tool.ToolSelection;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -96,5 +98,21 @@ class DefinitionValidatorTest {
         assertThatThrownBy(() -> DefinitionValidator.validate(
                         List.of(sup("s.md"), spec("has space", "a.md")), PROFILES, HANDLERS))
                 .hasMessageContaining("a.md: id 'has space' must match");
+    }
+
+    @Test
+    void onlySpecialistsMayHaveToolsOrLimits() {
+        var tools = new ToolSelection(List.of(new ToolCriterion("project", null, null)), List.of(), false);
+        var supervisor = new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "p", "sup.md",
+                tools, null);
+        var custom = new AgentDefinition("echo", AgentType.CUSTOM, "e", null, null, "echoBean", "", "echo.md",
+                null, 3);
+        var specialist = new AgentDefinition("a", AgentType.SPECIALIST, "a", "default", null, null, "p", "a.md",
+                tools, 3);
+
+        assertThatThrownBy(() -> DefinitionValidator.validate(List.of(supervisor, custom, specialist), PROFILES,
+                        HANDLERS))
+                .hasMessageContaining("sup.md: 'tools' and 'limits' are only allowed for type: specialist")
+                .hasMessageContaining("echo.md: 'tools' and 'limits' are only allowed for type: specialist");
     }
 }

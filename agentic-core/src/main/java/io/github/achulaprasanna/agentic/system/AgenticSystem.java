@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic.system;
 
 import io.github.achulaprasanna.agentic.definition.AgentDefinition;
 import dev.langchain4j.agentic.planner.AgentInstance;
+import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
 import java.util.List;
 
 /**
@@ -11,12 +12,14 @@ import java.util.List;
  * @param definition  the supervisor's definition
  * @param subAgents   definitions of the sub-agents, in the order they were registered
  * @param recorder    the listener collecting invoked agent names
+ * @param toolBinding which tools each specialist's selection matched when the system was built
  */
 public record AgenticSystem(
         ConversationalSupervisor supervisor,
         AgentDefinition definition,
         List<AgentDefinition> subAgents,
-        InvocationRecorder recorder) {
+        InvocationRecorder recorder,
+        ToolBindingReport toolBinding) {
 
     public AgenticSystem {
         subAgents = List.copyOf(subAgents);

@@ -5,40 +5,210 @@
   "description": "One agent of the ABC agentic framework. The same fields appear as YAML front matter in .md files, where the markdown body replaces 'systemPrompt'.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "type"],
+  "required": [
+    "id",
+    "type"
+  ],
   "properties": {
-    "$schema": { "type": "string" },
+    "$schema": {
+      "type": "string"
+    },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
       "description": "Unique agent id; the name the supervisor LLM sees."
     },
-    "type": { "enum": ["supervisor", "specialist", "custom"] },
+    "type": {
+      "enum": [
+        "supervisor",
+        "specialist",
+        "custom"
+      ]
+    },
     "description": {
       "type": "string",
       "minLength": 1,
       "description": "Routing contract read by the supervisor LLM: what this agent handles and what it does not."
     },
-    "model": { "type": "string", "description": "Name of a model profile in models.yaml." },
-    "outputKey": { "type": "string", "description": "Optional AgenticScope key for the agent's result." },
-    "handler": { "type": "string", "description": "Spring bean name of the CustomAgent (type: custom only)." },
+    "model": {
+      "type": "string",
+      "description": "Name of a model profile in models.yaml."
+    },
+    "outputKey": {
+      "type": "string",
+      "description": "Optional AgenticScope key for the agent's result."
+    },
+    "handler": {
+      "type": "string",
+      "description": "Spring bean name of the CustomAgent (type: custom only)."
+    },
     "systemPrompt": {
       "type": "string",
       "description": "System prompt (specialist) or supervisor context (supervisor). Supports {{include: name}}."
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "include"
+      ],
+      "description": "Selects catalog tools by their metadata (specialists only). Resolved on every call, so new matching tools are picked up without editing this file.",
+      "properties": {
+        "include": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/toolCriterion"
+          }
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/toolCriterion"
+          }
+        },
+        "search": {
+          "type": "boolean",
+          "description": "Expose the tools through LangChain4j tool search instead of all at once."
+        }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxToolCalls": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Tool calls allowed per agent call (default agentic.tools.max-calls)."
+        }
+      }
     }
   },
   "allOf": [
     {
-      "if": { "properties": { "type": { "const": "supervisor" } } },
-      "then": { "required": ["model", "systemPrompt"], "not": { "required": ["handler"] } }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "supervisor"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "model",
+          "systemPrompt"
+        ],
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "tools"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "limits"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "handler"
+              ]
+            }
+          }
+        ]
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "specialist" } } },
-      "then": { "required": ["description", "model", "systemPrompt"], "not": { "required": ["handler"] } }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "specialist"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "description",
+          "model",
+          "systemPrompt"
+        ],
+        "not": {
+          "required": [
+            "handler"
+          ]
+        }
+      }
     },
     {
-      "if": { "properties": { "type": { "const": "custom" } } },
-      "then": { "required": ["description", "handler"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "custom"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "description",
+          "handler"
+        ],
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "tools"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "limits"
+              ]
+            }
+          }
+        ]
+      }
     }
-  ]
+  ],
+  "$defs": {
+    "toolCriterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Every field that is set must match: domain = the tool's abc.domain, tags = any of the tool's abc.tags, name = tool name ('*' = any characters).",
+      "properties": {
+        "domain": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tags": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
 }

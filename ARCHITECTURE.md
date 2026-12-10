@@ -45,6 +45,12 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `AgentListener` with `inheritedBySubagents() = true` | Collects invoked agent names per conversation. |
 | `AgentInstance.subagents()` on the built supervisor | Tests and the demo read the registered sub-agents back from LangChain4j. |
 | `OpenAiChatModel`, `OllamaChatModel` + `JdkHttpClientBuilder` | Models, on the JDK HTTP client. |
+| `@Tool(metadata=…)`, `ToolSpecifications.toolSpecificationFrom`, `DefaultToolExecutor.builder()` | Tool specs and executors for `@Tool` beans, with our tags read from `ToolSpecification.metadata()`. |
+| `ToolProvider` / `ToolProviderResult` on `UntypedAgentBuilder.toolProvider` | Per-specialist tool set, resolved at the start of every agent call. |
+| `toolExecutionErrorHandler`, `toolArgumentsErrorHandler`, `hallucinatedToolNameStrategy`, `maxToolCallingRoundTrips` | Tool errors go back to the model as structured JSON; round trips are a backstop. |
+| `SimpleToolSearchStrategy` | Specialists with `tools.search: true`. |
+| `OpenAiTokenCountEstimator` | Measuring tool results against their cap. |
+| `AgenticScope` as a `@Tool` parameter | Tools read the `RequestContext` (current user) from the scope; LangChain4j injects it and leaves it out of the spec. |
 
 Considered but not used:
 
@@ -67,6 +73,10 @@ Considered but not used:
 | `InvocationRecorder` | Thin `AgentListener` keyed by memory id. `AgentMonitor` exists but is aimed at HTML reports and whole executions; a per-turn list was simpler. |
 | `AgenticAssistant` timeout | LangChain4j has no wall-clock limit for a whole supervisor run, only per-HTTP-request model timeouts. |
 | `AgenticFrameworkConfiguration`, `@EnableAgenticFramework` | No plain-Spring integration (only Boot starters, which are excluded). |
+| `ToolSource`, `BeanToolSource` | LangChain4j scans tools only from objects handed to `AiServices.tools(...)`; there is no Spring bean scan and no common interface for "a supplier of specs + executors" that MCP could implement later. |
+| `ToolCatalog`, `ToolMetadata`, `ToolSelection`, `ToolCriterion` | LangChain4j has no tag-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
+| `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
+| `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
 
 ## 5. Extension points for later phases
 
@@ -76,7 +86,7 @@ Considered but not used:
 | `ModelProvider` | `OpenAiCompatibleModelProvider` (+ `OllamaModelProvider` in the sample) | Anthropic, Azure OpenAI, ABC-managed endpoints |
 | `CustomAgent` | `EchoCustomAgent` (sample) | ABC-integrated Java agents |
 | Memory | `chatMemoryProvider` → `MessageWindowChatMemory` (in-memory) | `MessageWindowChatMemory.builder().chatMemoryStore(...)` for persistence; `AgenticScopePersister.setStore(...)` for scopes |
-| Tools / MCP | not built | Phase 2: `ToolSource` SPI + tag selectors (§9), `BeanToolSource`; later an MCP source |
+| `ToolSource` | `BeanToolSource` (`@Tool` Spring beans); host `ToolSource` beans are added too | an MCP source adapting `McpToolProvider` (7.3) |
 | Observability | `InvocationRecorder` | more `AgentListener`s; `AgentListener.forAiServiceListeners(...)` |
 
 ## 6. LangChain4j limitations and findings (not worked around silently)
@@ -373,6 +383,28 @@ tools:
 
 Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compatible APIs accept only
 `[a-zA-Z0-9_-]{1,64}`). The catalog rejects a duplicate name and names both sources.
+
+### 9.4 As built (Phase 2 step 2)
+
+- Catalog build fails startup (naming tool and source) for: an invalid name, a duplicate name, malformed metadata
+  (`abc.sideEffect` other than READ/WRITE, non-string domain, non-list tags, non-positive `abc.maxResultTokens`).
+  WRITE tools and tools without a side effect are left out with one warning.
+- Criterion semantics: inside one criterion every set field must match (AND); `tags` matches if any tag matches;
+  the `include` list is OR; `exclude` removes. Values are case-insensitive; in `name`, only `*` is special.
+- `tools:` and `limits:` are allowed on specialists only (validator).
+- Tool problems reach the model as `{"error": {"code", "tool", "message", "hint"}}` with codes `not_found` etc. (from
+  `ToolFailure`), `internal_error` (any other exception; details only in the log), `invalid_arguments`,
+  `unknown_tool`, `tool_budget_exhausted`. An oversized result is replaced by `{"truncated": true, …, "hint"}`.
+- **Finding:** `new DefaultToolExecutor(object, method, method)` does *not* propagate exceptions: it returns
+  `e.getMessage()` as the tool result, which bypasses the error handlers and leaks internals. `BeanToolSource` uses
+  `DefaultToolExecutor.builder()…propagateToolExecutionExceptions(true).wrapToolArgumentsExceptions(true)`, the same
+  configuration `AiServices` uses for its own tools. A test guards this.
+- **Limitation:** `BeanToolSource` doesn't initialize lazy or factory beans to inspect them, so a tool bean must be
+  declared with its concrete type (a `@Bean` method returning `ProjectTools`, not `Object`).
+- The token estimator is `OpenAiTokenCountEstimator("gpt-4o")` (o200k); exact for OpenAI, an estimate otherwise. A host
+  can replace the `TokenCountEstimator` bean.
+- `AgenticSystem.toolBinding()` holds the startup snapshot (tools per agent, unselected tools, empty selections) for
+  the Phase 3 health endpoint.
 
 Open for the Phase 3 discovery: whether our configuration, imported into ABC's context, can see ABC's `@Tool`
 beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only relevant to external clients).

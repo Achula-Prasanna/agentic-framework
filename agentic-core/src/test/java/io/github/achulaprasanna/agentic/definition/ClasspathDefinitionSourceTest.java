@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic.definition;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.achulaprasanna.agentic.tool.ToolCriterion;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -16,7 +17,7 @@ class ClasspathDefinitionSourceTest {
         Map<String, AgentDefinition> byId = source.load().stream()
                 .collect(Collectors.toMap(AgentDefinition::id, Function.identity()));
 
-        assertThat(byId).containsOnlyKeys("test-supervisor", "alpha", "beta", "echo");
+        assertThat(byId).containsOnlyKeys("test-supervisor", "alpha", "beta", "echo", "gamma");
         assertThat(byId.get("alpha").systemPrompt())
                 .isEqualTo("Alpha specialist.\nLive data is not connected. Never make up data.");
         assertThat(byId.get("alpha").origin()).isEqualTo("classpath:/test-agents/alpha.md");
@@ -25,6 +26,12 @@ class ClasspathDefinitionSourceTest {
         assertThat(byId.get("beta").origin()).isEqualTo("classpath:/test-agents/beta.json");
         assertThat(byId.get("echo").type()).isEqualTo(AgentType.CUSTOM);
         assertThat(byId.get("echo").handler()).isEqualTo("testEcho");
+        assertThat(byId.get("gamma").tools().include())
+                .containsExactly(new ToolCriterion("project", null, null));
+        assertThat(byId.get("gamma").tools().exclude())
+                .containsExactly(new ToolCriterion(null, null, "abc_get_project_rep*"));
+        assertThat(byId.get("gamma").maxToolCalls()).isEqualTo(2);
+        assertThat(byId.get("alpha").tools()).isNull();
         assertThat(byId.get("test-supervisor").systemPrompt()).isEqualTo("Route to the right agent. Be concise.");
     }
 

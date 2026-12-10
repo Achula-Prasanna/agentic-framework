@@ -12,6 +12,12 @@ import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.tool.BeanToolSource;
+import io.github.achulaprasanna.agentic.tool.ToolCatalog;
+import io.github.achulaprasanna.agentic.tool.ToolSettings;
+import io.github.achulaprasanna.agentic.tool.ToolSource;
+import dev.langchain4j.model.TokenCountEstimator;
+import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -40,6 +46,8 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s
  * agentic.memory.max-messages   = 20
+ * agentic.tools.max-result-tokens = 2000
+ * agentic.tools.max-calls        = 5
  * </pre>
  *
  * A host can replace a bean (e.g. {@code agentDefinitionSource}) by defining one with the same name; plain Spring
@@ -94,15 +102,54 @@ public class AgenticFrameworkConfiguration {
     }
 
     @Bean
+    public ToolSettings agenticToolSettings(Environment env) {
+        ToolSettings d = ToolSettings.DEFAULTS;
+        return new ToolSettings(
+                env.getProperty("agentic.tools.max-result-tokens", Integer.class, d.maxResultTokens()),
+                env.getProperty("agentic.tools.max-calls", Integer.class, d.maxToolCalls()));
+    }
+
+    /**
+     * Measures tool results against their cap. o200k (GPT-4o's tokenizer) is exact for OpenAI models and a close
+     * enough estimate for others; a host can replace this bean with a model-specific estimator.
+     */
+    @Bean
+    public TokenCountEstimator agenticTokenCountEstimator() {
+        return new OpenAiTokenCountEstimator("gpt-4o");
+    }
+
+    /**
+     * Every tool agents may select: {@code @Tool} methods of Spring beans, plus any {@link ToolSource} beans the
+     * host registers.
+     */
+    @Bean
+    public ToolCatalog agenticToolCatalog(ListableBeanFactory beanFactory) {
+        List<ToolSource> sources = new ArrayList<>();
+        sources.add(new BeanToolSource(beanFactory));
+        sources.addAll(beanFactory.getBeansOfType(ToolSource.class).values());
+        return new ToolCatalog(sources);
+    }
+
+    @Bean
     public AgenticSystem agenticSystem(
             DefinitionSource agentDefinitionSource,
             ModelRegistry agenticModelRegistry,
             ListableBeanFactory beanFactory,
-            AgenticLimits agenticLimits) {
+            AgenticLimits agenticLimits,
+            ToolCatalog agenticToolCatalog,
+            ToolSettings agenticToolSettings,
+            TokenCountEstimator agenticTokenCountEstimator) {
         Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
         var definitions = agentDefinitionSource.load();
         DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet());
-        return new AgenticSystemBuilder(agenticModelRegistry, customAgents, agenticLimits).build(definitions);
+        return new AgenticSystemBuilder(
+                        agenticModelRegistry,
+                        customAgents,
+                        agenticLimits,
+                        agenticToolCatalog,
+                        agenticToolSettings,
+                        agenticTokenCountEstimator)
+                .build(definitions);
     }
 
     @Bean(destroyMethod = "close")

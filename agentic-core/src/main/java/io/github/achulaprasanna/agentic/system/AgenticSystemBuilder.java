@@ -8,9 +8,23 @@ import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import io.github.achulaprasanna.agentic.tool.AgentToolProvider;
+import io.github.achulaprasanna.agentic.tool.CatalogTool;
+import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
+import io.github.achulaprasanna.agentic.tool.ToolCatalog;
+import io.github.achulaprasanna.agentic.tool.ToolErrorHandlers;
+import io.github.achulaprasanna.agentic.tool.ToolMetadata;
+import io.github.achulaprasanna.agentic.tool.ToolSettings;
+import dev.langchain4j.model.TokenCountEstimator;
+import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Turns validated {@link AgentDefinition}s into LangChain4j agents. Contains no routing logic: it only builds the
@@ -25,15 +39,33 @@ public class AgenticSystemBuilder {
             .withDescription("the self-contained question or instruction for this agent, "
                     + "including any context from the conversation it needs");
 
+    private static final Logger LOG = LoggerFactory.getLogger(AgenticSystemBuilder.class);
+
     private final ModelRegistry models;
     private final Map<String, CustomAgent> customAgents;
     private final AgenticLimits limits;
+    private final ToolCatalog tools;
+    private final ToolSettings toolSettings;
+    private final TokenCountEstimator tokenEstimator;
 
-    /** @param customAgents {@link CustomAgent} beans keyed by bean name */
-    public AgenticSystemBuilder(ModelRegistry models, Map<String, CustomAgent> customAgents, AgenticLimits limits) {
+    /**
+     * @param customAgents   {@link CustomAgent} beans keyed by bean name
+     * @param tools          the tools specialists may select
+     * @param tokenEstimator used to measure tool results against their cap
+     */
+    public AgenticSystemBuilder(
+            ModelRegistry models,
+            Map<String, CustomAgent> customAgents,
+            AgenticLimits limits,
+            ToolCatalog tools,
+            ToolSettings toolSettings,
+            TokenCountEstimator tokenEstimator) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
+        this.tools = tools;
+        this.toolSettings = toolSettings;
+        this.tokenEstimator = tokenEstimator;
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -81,7 +113,40 @@ public class AgenticSystemBuilder {
         if (supervisorDef.outputKey() != null) {
             builder.outputKey(supervisorDef.outputKey());
         }
-        return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder);
+        return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder, toolBindingReport(subDefs));
+    }
+
+    /** Logs, and returns for health reporting, which tools each selection matches right now. */
+    ToolBindingReport toolBindingReport(List<AgentDefinition> subDefs) {
+        Map<String, List<String>> byAgent = new LinkedHashMap<>();
+        List<String> empty = new ArrayList<>();
+        Set<String> selected = new HashSet<>();
+        for (AgentDefinition d : subDefs) {
+            if (d.tools() == null) {
+                continue;
+            }
+            List<String> names = tools.select(d.tools()).stream().map(CatalogTool::name).toList();
+            byAgent.put(d.id(), names);
+            selected.addAll(names);
+            if (names.isEmpty()) {
+                empty.add(d.origin());
+                LOG.warn("{}: the 'tools' selection of agent '{}' matches no tool in the catalog. Check the"
+                        + " domains and tags against the tools' metadata ({} / {}).",
+                        d.origin(), d.id(), ToolMetadata.DOMAIN, ToolMetadata.TAGS);
+            } else {
+                LOG.info("Agent '{}' can use tools {}", d.id(), names);
+            }
+        }
+        List<String> unselected = tools.tools().stream()
+                .map(CatalogTool::name)
+                .filter(n -> !selected.contains(n))
+                .sorted()
+                .toList();
+        if (!unselected.isEmpty()) {
+            LOG.warn("Tools {} are not selected by any agent; add a matching '{}' or '{}' to the tool, or a"
+                    + " selector to an agent definition.", unselected, ToolMetadata.DOMAIN, ToolMetadata.TAGS);
+        }
+        return new ToolBindingReport(byAgent, unselected, empty);
     }
 
     /** LLM specialist from the file alone, via LangChain4j's untyped agent builder (no Java interface per agent). */
@@ -96,6 +161,20 @@ public class AgenticSystemBuilder {
                 .returnType(String.class);
         if (d.outputKey() != null) {
             b.outputKey(d.outputKey());
+        }
+        if (d.tools() != null) {
+            int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
+            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator))
+                    // every tool problem goes back to the model as structured JSON (see ToolErrorHandlers)
+                    .toolExecutionErrorHandler(ToolErrorHandlers.execution())
+                    .toolArgumentsErrorHandler(ToolErrorHandlers.arguments())
+                    .hallucinatedToolNameStrategy(ToolErrorHandlers.hallucinatedToolName())
+                    // backstop only: the budget is enforced gracefully per tool call by GuardedToolExecutor, which
+                    // leaves the model round trips to read the refusal and answer. LangChain4j throws past this.
+                    .maxToolCallingRoundTrips(maxToolCalls + 2);
+            if (d.tools().search()) {
+                b.toolSearchStrategy(new SimpleToolSearchStrategy());
+            }
         }
         return b.build();
     }

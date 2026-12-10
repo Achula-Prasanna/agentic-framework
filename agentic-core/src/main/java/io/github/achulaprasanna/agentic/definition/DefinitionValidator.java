@@ -53,6 +53,7 @@ public final class DefinitionValidator {
                     if (d.handler() != null) {
                         problems.add(o + ": 'handler' is only allowed for type: custom");
                     }
+                    rejectTools(d, problems);
                 }
                 case SPECIALIST -> {
                     requireDescription(d, problems);
@@ -79,6 +80,7 @@ public final class DefinitionValidator {
                     if (d.model() != null && !modelProfiles.contains(d.model())) {
                         problems.add(o + ": unknown model profile '" + d.model() + "' (known: " + modelProfiles + ")");
                     }
+                    rejectTools(d, problems);
                 }
             }
         }
@@ -94,6 +96,13 @@ public final class DefinitionValidator {
 
         if (!problems.isEmpty()) {
             throw new DefinitionException(problems);
+        }
+    }
+
+    /** Only LLM specialists call tools; the supervisor delegates and a custom agent is Java. */
+    private static void rejectTools(AgentDefinition d, List<String> problems) {
+        if (d.tools() != null || d.maxToolCalls() != null) {
+            problems.add(d.origin() + ": 'tools' and 'limits' are only allowed for type: specialist");
         }
     }
 

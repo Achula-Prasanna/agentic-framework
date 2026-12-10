@@ -3,7 +3,9 @@ package io.github.achulaprasanna.agentic.definition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.achulaprasanna.agentic.tool.ToolCriterion;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
@@ -126,5 +128,56 @@ class DefinitionParserTest {
     void rejectsUnsupportedExtension() {
         assertThatThrownBy(() -> parser.parse("x.yaml", "id: x", "agents/x.yaml"))
                 .hasMessageContaining("unsupported file type");
+    }
+
+    @Test
+    void parsesToolSelectorsAndLimits() {
+        String md = """
+                ---
+                id: timesheet-specialist
+                type: specialist
+                description: Time sheets.
+                tools:
+                  include:
+                    - domain: Timesheet
+                    - tags: approval
+                    - tags: [missing, late]
+                  exclude:
+                    - name: "abc_*_audit"
+                  search: true
+                limits:
+                  maxToolCalls: 3
+                ---
+                Body.
+                """;
+
+        AgentDefinition d = parser.parse("t.md", md, "agents/t.md");
+
+        assertThat(d.tools().include()).containsExactly(
+                new ToolCriterion("timesheet", null, null),
+                new ToolCriterion(null, Set.of("approval"), null),
+                new ToolCriterion(null, Set.of("missing", "late"), null));
+        assertThat(d.tools().exclude()).containsExactly(new ToolCriterion(null, null, "abc_*_audit"));
+        assertThat(d.tools().search()).isTrue();
+        assertThat(d.maxToolCalls()).isEqualTo(3);
+    }
+
+    @Test
+    void rejectsMalformedToolSections() {
+        assertThatThrownBy(() -> parse("tools:\n  include:\n    - domain: project\n  includes: []"))
+                .hasMessageContaining("agents/t.md: unknown field(s) [includes] in 'tools'");
+        assertThatThrownBy(() -> parse("tools:\n  include:\n    - tool: abc_get_project"))
+                .hasMessageContaining("unknown field(s) [tool] in 'tools.include entry'");
+        assertThatThrownBy(() -> parse("tools:\n  exclude:\n    - name: x"))
+                .hasMessageContaining("'tools.include' needs at least one criterion");
+        assertThatThrownBy(() -> parse("tools:\n  include: project"))
+                .hasMessageContaining("'tools.include' must be a list of criteria");
+        assertThatThrownBy(() -> parse("limits:\n  maxToolCalls: 0"))
+                .hasMessageContaining("'limits.maxToolCalls' must be a whole number >= 1");
+    }
+
+    private AgentDefinition parse(String frontMatter) {
+        return parser.parse("t.md", "---\nid: t\ntype: specialist\ndescription: d\n" + frontMatter + "\n---\nBody.\n",
+                "agents/t.md");
     }
 }

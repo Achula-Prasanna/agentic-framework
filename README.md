@@ -111,6 +111,38 @@ You are the Budget specialist ...
 
 Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction.
 
+## Give an agent tools (no tool names in definitions)
+
+Tools are LangChain4j `@Tool` methods on Spring beans (ABC's embedded `abc_…` tools, or ours). Each tool tags
+itself in `metadata`; agents select tools by tag, so a new tagged tool reaches the right agent with no edit:
+
+```java
+@Tool(name = "abc_get_project", value = "Returns one project by id.", metadata = """
+        {"abc.domain": "project", "abc.tags": ["status"], "abc.sideEffect": "READ", "abc.maxResultTokens": 1500}""")
+public String getProject(@P("the project id") String projectId, AgenticScope scope) { ... }
+```
+
+```yaml
+tools:
+  include:
+    - domain: project          # every field in one entry must match; entries are alternatives
+    - tags: [timesheet]
+  exclude:
+    - name: "abc_get_project_audit*"
+  search: false               # true: LangChain4j tool search instead of listing every tool
+limits:
+  maxToolCalls: 5             # default agentic.tools.max-calls
+```
+
+- Only `READ` tools are exposed. A tool without `abc.sideEffect` counts as `WRITE` and is left out (warning).
+- Declare tool beans with their concrete type, or they are not found.
+- A tool reads the current user with an `AgenticScope` parameter: `scope.readState(RequestContext.SCOPE_KEY, null)`.
+- Throw `ToolFailure(code, message)` for errors the model may see ("project 999 does not exist"). Any other
+  exception reaches the model only as `internal_error`.
+- Results above `abc.maxResultTokens` (default `agentic.tools.max-result-tokens` = 2000) are replaced by a
+  `truncated` marker asking for narrower filters. Past `maxToolCalls` the model is told to answer with what it has.
+- Startup logs which tools each agent gets, tools no agent selects, and selectors that match nothing.
+
 ## Add a custom Java agent
 
 1. Implement `CustomAgent` and register it as a Spring bean:

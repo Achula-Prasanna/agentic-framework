@@ -8,7 +8,13 @@ import io.github.achulaprasanna.agentic.AgenticAssistant;
 import io.github.achulaprasanna.agentic.AssistantReply;
 import io.github.achulaprasanna.agentic.context.PageContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
+import io.github.achulaprasanna.agentic.support.TestTools;
 import io.github.achulaprasanna.agentic.support.TestUsers;
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import io.github.achulaprasanna.agentic.definition.AgentDefinition;
 import io.github.achulaprasanna.agentic.definition.DefinitionException;
 import io.github.achulaprasanna.agentic.spring.EnableAgenticFramework;
@@ -46,6 +52,11 @@ class AgenticSystemTest {
         }
 
         @Bean
+        TestTools testTools() {
+            return new TestTools();
+        }
+
+        @Bean
         CustomAgent testEcho() {
             return (task, scope) -> {
                 ECHO_CALLS.add(task);
@@ -57,7 +68,24 @@ class AgenticSystemTest {
 
     private AnnotationConfigApplicationContext ctx;
 
-    private AnnotationConfigApplicationContext start(Map<String, Object> overrides) {
+    /** A tool bean added by a host without touching any agent definition. */
+    @Configuration
+    static class ExtraToolConfig {
+        @Bean
+        MilestoneTools extraProjectTools() {
+            return new MilestoneTools();
+        }
+    }
+
+    static class MilestoneTools {
+        @Tool(name = "abc_get_project_milestones", value = "Returns a project's milestones.", metadata = """
+                {"abc.domain": "project", "abc.sideEffect": "READ"}""")
+        public String milestones(@P("the project id") String projectId) {
+            return "[]";
+        }
+    }
+
+    private AnnotationConfigApplicationContext start(Map<String, Object> overrides, Class<?>... extraConfig) {
         Map<String, Object> props = new HashMap<>(Map.of(
                 "agentic.definitions.location", "classpath:/test-agents/",
                 "agentic.prompts.location", "classpath:/test-prompts/",
@@ -67,6 +95,9 @@ class AgenticSystemTest {
         ctx = new AnnotationConfigApplicationContext();
         ctx.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
         ctx.register(TestConfig.class);
+        if (extraConfig.length > 0) {
+            ctx.register(extraConfig);
+        }
         ctx.refresh();
         return ctx;
     }
@@ -90,8 +121,9 @@ class AgenticSystemTest {
         AgenticSystem system = ctx.getBean(AgenticSystem.class);
 
         assertThat(system.definition().id()).isEqualTo("test-supervisor");
-        assertThat(system.registeredSubAgentNames()).containsExactlyInAnyOrder("alpha", "beta", "echo");
-        assertThat(system.subAgents()).extracting(AgentDefinition::id).containsExactlyInAnyOrder("alpha", "beta", "echo");
+        assertThat(system.registeredSubAgentNames()).containsExactlyInAnyOrder("alpha", "beta", "echo", "gamma");
+        assertThat(system.subAgents()).extracting(AgentDefinition::id)
+                .containsExactlyInAnyOrder("alpha", "beta", "echo", "gamma");
     }
 
     @Test
@@ -255,6 +287,95 @@ class AgenticSystemTest {
     }
 
     @Test
+    void specialistCallsItsSelectedToolsAsTheCurrentUser() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "gamma", "arguments": {"task": "health of project 30123"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "Apollo is red."}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                AiMessage.from("Project 30123 (Apollo) is red."));
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "How is project 30123?");
+
+        assertThat(reply.answer()).isEqualTo("Apollo is red.");
+        assertThat(reply.invokedAgents()).containsExactly("gamma");
+        // the tool ran once, and read the user from the RequestContext in the scope
+        assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
+        List<ChatRequest> gammaCalls = model("fast").requests();
+        // the model saw only the selected READ tools: not the excluded report, the WRITE tools or other domains
+        assertThat(gammaCalls.get(0).toolSpecifications()).extracting(ToolSpecification::name)
+                .containsExactly("abc_get_project");
+        assertThat(toolResults(gammaCalls.get(1))).containsExactly("{\"id\":\"30123\",\"name\":\"Apollo\",\"health\":\"red\"}");
+    }
+
+    @Test
+    void toolProblemsGoBackToTheModelAsStructuredErrors() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "gamma", "arguments": {"task": "projects 999 and boom"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "explained"}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"999\"}"),
+                ScriptedChatModel.toolCall("abc_fly_to_the_moon", "{}"),
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"boom\"}"),
+                AiMessage.from("999 does not exist and boom could not be read."));
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "projects 999 and boom");
+
+        assertThat(reply.answer()).isEqualTo("explained");
+        List<String> results = toolResults(last(model("fast").requests()));
+        assertThat(results).hasSize(3);
+        assertThat(results.get(0)).contains("\"code\":\"not_found\"").contains("Project 999 does not exist.");
+        assertThat(results.get(1)).contains("\"code\":\"unknown_tool\"");
+        assertThat(results.get(2)).contains("\"code\":\"internal_error\"").doesNotContain("ORA-00942");
+    }
+
+    @Test
+    void theToolCallBudgetEndsGracefullyAndTheAgentStillAnswers() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "gamma", "arguments": {"task": "three projects"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "partial answer"}}""");
+        model("fast").specialist( // gamma.md: limits.maxToolCalls = 2
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"1\"}"),
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"2\"}"),
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"3\"}"),
+                AiMessage.from("Projects 1 and 2 are red; 3 was not checked."));
+
+        AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "three projects");
+
+        assertThat(reply.answer()).isEqualTo("partial answer");
+        assertThat(ctx.getBean(TestTools.class).calls).hasSize(2);
+        assertThat(last(toolResults(last(model("fast").requests())))).contains("tool_budget_exhausted");
+    }
+
+    @Test
+    void theToolBindingIsReportedAtStartup() {
+        start(Map.of());
+        var binding = ctx.getBean(AgenticSystem.class).toolBinding();
+
+        assertThat(binding.toolsByAgent()).containsExactly(Map.entry("gamma", List.of("abc_get_project")));
+        assertThat(binding.unselectedTools())
+                .containsExactly("abc_get_project_report", "abc_search_timesheets", "abc_untagged_lookup");
+        assertThat(binding.emptySelections()).isEmpty();
+    }
+
+    @Test
+    void aNewTaggedToolReachesTheAgentWithoutChangingItsDefinition() {
+        start(Map.of(), ExtraToolConfig.class);
+
+        assertThat(ctx.getBean(AgenticSystem.class).toolBinding().toolsByAgent().get("gamma"))
+                .containsExactly("abc_get_project", "abc_get_project_milestones");
+    }
+
+    @Test
     void invalidDefinitionsFailContextStartupNamingTheFiles() {
         assertThatThrownBy(() -> start(Map.of("agentic.definitions.location", "classpath:/invalid-agents/")))
                 .isInstanceOf(BeanCreationException.class)
@@ -262,6 +383,17 @@ class AgenticSystemTest {
                 .isInstanceOf(DefinitionException.class)
                 .hasMessageContaining("exactly one supervisor is allowed")
                 .hasMessageContaining("classpath:/invalid-agents/a.md: unknown model profile 'missing-profile'");
+    }
+
+    private static List<String> toolResults(ChatRequest request) {
+        return request.messages().stream()
+                .filter(ToolExecutionResultMessage.class::isInstance)
+                .map(m -> ((ToolExecutionResultMessage) m).text())
+                .toList();
+    }
+
+    private static <T> T last(List<T> list) {
+        return list.get(list.size() - 1);
     }
 
     private static List<String> userTexts(ChatRequest request) {

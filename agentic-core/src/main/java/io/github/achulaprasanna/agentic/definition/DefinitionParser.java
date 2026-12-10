@@ -1,6 +1,11 @@
 package io.github.achulaprasanna.agentic.definition;
 
+import io.github.achulaprasanna.agentic.tool.ToolCriterion;
+import io.github.achulaprasanna.agentic.tool.ToolSelection;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -16,9 +21,14 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
  */
 public final class DefinitionParser {
 
-    static final Set<String> FRONT_MATTER_KEYS = Set.of("id", "type", "description", "model", "outputKey", "handler");
+    static final Set<String> FRONT_MATTER_KEYS =
+            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits");
     static final Set<String> JSON_KEYS = Set.of(
-            "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt");
+            "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt", "tools",
+            "limits");
+    static final Set<String> TOOLS_KEYS = Set.of("include", "exclude", "search");
+    static final Set<String> CRITERION_KEYS = Set.of("domain", "tags", "name");
+    static final Set<String> LIMITS_KEYS = Set.of("maxToolCalls");
 
     private final ObjectMapper json = JsonMapper.builder().build();
     private final ObjectMapper yaml = YAMLMapper.builder().build();
@@ -86,7 +96,94 @@ public final class DefinitionParser {
                 optionalString(f, "outputKey", origin),
                 optionalString(f, "handler", origin),
                 prompt,
-                origin);
+                origin,
+                toolSelection(f.get("tools"), origin),
+                maxToolCalls(f.get("limits"), origin));
+    }
+
+    private static ToolSelection toolSelection(Object value, String origin) {
+        if (value == null) {
+            return null;
+        }
+        Map<String, Object> tools = section(value, "tools", TOOLS_KEYS, origin);
+        Object search = tools.get("search");
+        if (search != null && !(search instanceof Boolean)) {
+            throw new DefinitionException(origin + ": 'tools.search' must be true or false");
+        }
+        try {
+            return new ToolSelection(
+                    criteria(tools.get("include"), "tools.include", origin),
+                    criteria(tools.get("exclude"), "tools.exclude", origin),
+                    Boolean.TRUE.equals(search));
+        } catch (IllegalArgumentException e) {
+            throw new DefinitionException(origin + ": " + e.getMessage());
+        }
+    }
+
+    private static List<ToolCriterion> criteria(Object value, String what, String origin) {
+        if (value == null) {
+            return List.of();
+        }
+        if (!(value instanceof List<?> list)) {
+            throw new DefinitionException(origin + ": '" + what + "' must be a list of criteria such as"
+                    + " '- domain: project'");
+        }
+        List<ToolCriterion> result = new ArrayList<>();
+        for (Object item : list) {
+            Map<String, Object> c = section(item, what + " entry", CRITERION_KEYS, origin);
+            try {
+                result.add(new ToolCriterion(
+                        optionalString(c, "domain", origin), tags(c.get("tags"), origin), optionalString(c, "name",
+                        origin)));
+            } catch (IllegalArgumentException e) {
+                throw new DefinitionException(origin + ": '" + what + "': " + e.getMessage());
+            }
+        }
+        return result;
+    }
+
+    private static Set<String> tags(Object value, String origin) {
+        if (value == null) {
+            return Set.of();
+        }
+        if (value instanceof String s && !s.isBlank()) {
+            return Set.of(s);
+        }
+        if (value instanceof List<?> list && list.stream().allMatch(t -> t instanceof String s && !s.isBlank())) {
+            Set<String> tags = new LinkedHashSet<>();
+            list.forEach(t -> tags.add((String) t));
+            return tags;
+        }
+        throw new DefinitionException(origin + ": 'tags' must be a tag or a list of tags");
+    }
+
+    private static Integer maxToolCalls(Object value, String origin) {
+        if (value == null) {
+            return null;
+        }
+        Object n = section(value, "limits", LIMITS_KEYS, origin).get("maxToolCalls");
+        if (n == null) {
+            return null;
+        }
+        if (n instanceof Integer i && i >= 1) {
+            return i;
+        }
+        throw new DefinitionException(origin + ": 'limits.maxToolCalls' must be a whole number >= 1");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> section(Object value, String what, Set<String> allowed, String origin) {
+        if (!(value instanceof Map<?, ?> map)) {
+            throw new DefinitionException(origin + ": '" + what + "' must be an object of key/value pairs");
+        }
+        Map<String, Object> fields = new LinkedHashMap<>((Map<String, Object>) map);
+        Set<String> unknown = new TreeSet<>(fields.keySet());
+        unknown.removeAll(allowed);
+        if (!unknown.isEmpty()) {
+            throw new DefinitionException(origin + ": unknown field(s) " + unknown + " in '" + what + "' (allowed: "
+                    + new TreeSet<>(allowed) + ")");
+        }
+        return fields;
     }
 
     @SuppressWarnings("unchecked")
