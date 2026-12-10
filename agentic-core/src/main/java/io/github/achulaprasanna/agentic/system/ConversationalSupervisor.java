@@ -18,6 +18,10 @@ import dev.langchain4j.service.memory.ChatMemoryAccess;
  * <p>The {@link RequestContext} is a call argument too, so LangChain4j writes it to the scope under
  * {@link RequestContext#SCOPE_KEY} on every turn, replacing the previous turn's value. Tools and agents read it from
  * there; the planner itself ignores it.
+ *
+ * <p>{@code supervisorContext} is this turn's rendered context (policy plus data blocks). LangChain4j's planner reads it
+ * from the scope key of the same name and adds it to its system prompt; passing it per call replaces the previous
+ * turn's (the builder's {@code supervisorContext(...)} would set it only once per conversation).
  */
 public interface ConversationalSupervisor extends AgenticScopeAccess, ChatMemoryAccess {
 
@@ -25,5 +29,9 @@ public interface ConversationalSupervisor extends AgenticScopeAccess, ChatMemory
     String chat(
             @MemoryId String conversationId,
             @V("request") String request,
-            @V(RequestContext.SCOPE_KEY) RequestContext requestContext);
+            @V(RequestContext.SCOPE_KEY) RequestContext requestContext,
+            @V(SUPERVISOR_CONTEXT) String supervisorContext);
+
+    /** LangChain4j's scope key ({@code SupervisorPlanner.SUPERVISOR_CONTEXT_KEY}). */
+    String SUPERVISOR_CONTEXT = "supervisorContext";
 }

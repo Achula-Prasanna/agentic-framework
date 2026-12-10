@@ -80,7 +80,33 @@ it exists:
 | `agentic.models.location` | `classpath:/models.yaml` |
 | `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
 | `agentic.limits.timeout` | `120s` (per `chat(...)` call) |
-| `agentic.memory.max-messages` | `20` (supervisor message window per conversation) |
+| `agentic.memory.recent-turns` | `6` (turns the supervisor sees verbatim; older ones are summarized) |
+| `agentic.memory.summary-max-tokens` | `400` (size the rolling summary is asked to keep) |
+| `agentic.memory.summary-model` | `default` (model profile that writes the summary) |
+| `agentic.memory.planner-max-tokens` | `2000` (supervisor's planning memory, a token window) |
+| `agentic.skills.location` | `classpath:/skills/` |
+| `agentic.tools.max-result-tokens` | `2000` |
+| `agentic.tools.max-calls` | `5` (per specialist call; `limits.maxToolCalls` per agent) |
+| `agentic.envelope.max-tokens` | `800` |
+| `agentic.envelope.repair-retries` | `2` |
+
+## Conversation memory and the supervisor context
+
+The supervisor definition's body is a **template** rendered on every turn. `{{context: name}}` inserts a data
+block; the template decides which blocks appear, in which order and how they are introduced:
+
+| Block | Content |
+|---|---|
+| `user` | name, locale, time zone, today's date in the user's time zone |
+| `page` | the ABC page the user is on, if known |
+| `summary` | rolling summary of older turns (written by `prompts/conversation-summary.md`) |
+| `entities` | ABC items named in specialist envelopes so far, most recent first |
+| `recentTurns` | the turns after the summary, verbatim, newest last |
+
+Add a block by registering a `ContextContributor` bean. Older details stay reachable through the
+`conversation-history` agent (`conversation_search`, `conversation_get_turns`). Every turn is kept in the
+`ConversationTranscript` (in memory in Phase 2; `AgenticAssistant.transcript()`). Specialists keep no conversation
+memory; they get today's date, time zone and locale from `prompts/specialist-context.md` (framework default).
 
 ## Add an agent (file only, no Java)
 

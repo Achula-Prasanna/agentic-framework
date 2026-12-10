@@ -20,7 +20,8 @@ class SampleWiringTest {
 
             assertThat(system.definition().id()).isEqualTo("abc-supervisor");
             assertThat(system.registeredSubAgentNames())
-                    .containsExactlyInAnyOrder("project-specialist", "time-specialist", "resource-specialist", "echo");
+                    .containsExactlyInAnyOrder("project-specialist", "time-specialist", "resource-specialist",
+                            "conversation-history", "echo");
             assertThat(system.definition().systemPrompt())
                     .contains("shown to the user VERBATIM")
                     .contains("plain business English"); // include resolved
@@ -32,6 +33,8 @@ class SampleWiringTest {
             assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(4);
             assertThat(binding.toolsByAgent().get("time-specialist")).hasSize(3);
             assertThat(binding.toolsByAgent().get("resource-specialist")).hasSize(3);
+            assertThat(binding.toolsByAgent().get("conversation-history"))
+                    .containsExactly("conversation_get_turns", "conversation_search");
             assertThat(binding.unselectedTools()).isEmpty();
             assertThat(binding.emptySelections()).isEmpty();
             // skills: loaded with their descriptions, listed per specialist, preamble appended

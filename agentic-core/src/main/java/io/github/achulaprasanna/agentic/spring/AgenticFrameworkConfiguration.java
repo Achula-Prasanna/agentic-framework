@@ -12,7 +12,17 @@ import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.context.BuiltInContextContributors;
+import io.github.achulaprasanna.agentic.context.ContextContributor;
+import io.github.achulaprasanna.agentic.context.SupervisorContextRenderer;
+import io.github.achulaprasanna.agentic.memory.ConversationHistoryTools;
+import io.github.achulaprasanna.agentic.memory.ConversationSummarizer;
+import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
+import io.github.achulaprasanna.agentic.memory.InMemoryConversationTranscript;
+import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
+import io.github.achulaprasanna.agentic.system.SpecialistContext;
+import java.time.Clock;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
@@ -47,7 +57,10 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.models.location      = classpath:/models.yaml
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s
- * agentic.memory.max-messages   = 20
+ * agentic.memory.recent-turns   = 6
+ * agentic.memory.summary-max-tokens = 400
+ * agentic.memory.planner-max-tokens = 2000
+ * agentic.memory.summary-model  = default
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.skills.location        = classpath:/skills/
@@ -62,13 +75,76 @@ import org.springframework.core.io.ResourceLoader;
 @PropertySource(value = "classpath:agentic.properties", ignoreResourceNotFound = true)
 public class AgenticFrameworkConfiguration {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AgenticFrameworkConfiguration.class);
+
     @Bean
     public AgenticLimits agenticLimits(Environment env) {
         AgenticLimits d = AgenticLimits.DEFAULTS;
         return new AgenticLimits(
                 env.getProperty("agentic.limits.max-iterations", Integer.class, d.maxIterations()),
-                parseDuration(env.getProperty("agentic.limits.timeout"), d.timeout()),
-                env.getProperty("agentic.memory.max-messages", Integer.class, d.memoryMaxMessages()));
+                parseDuration(env.getProperty("agentic.limits.timeout"), d.timeout()));
+    }
+
+    @Bean
+    public MemorySettings agenticMemorySettings(Environment env) {
+        MemorySettings d = MemorySettings.DEFAULTS;
+        if (env.containsProperty("agentic.memory.max-messages")) {
+            LOG.warn("agentic.memory.max-messages is no longer used: the planner memory is a token window"
+                    + " (agentic.memory.planner-max-tokens)");
+        }
+        return new MemorySettings(
+                env.getProperty("agentic.memory.recent-turns", Integer.class, d.recentTurns()),
+                env.getProperty("agentic.memory.summary-max-tokens", Integer.class, d.summaryMaxTokens()),
+                env.getProperty("agentic.memory.planner-max-tokens", Integer.class, d.plannerMaxTokens()));
+    }
+
+    /** Time source for "today" in contexts and turn timestamps; a host or a test may replace it. */
+    @Bean
+    public Clock agenticClock() {
+        return Clock.systemUTC();
+    }
+
+    /** Phase 2 keeps transcripts in memory; Phase 4 adds persistent implementations. */
+    @Bean
+    public ConversationTranscript agenticConversationTranscript() {
+        return new InMemoryConversationTranscript();
+    }
+
+    /**
+     * Recall tools over the current conversation ({@code conversation_search}, {@code conversation_get_turns}), tagged
+     * {@code abc.domain: conversation} for the {@code conversation-history} agent.
+     */
+    @Bean
+    public ConversationHistoryTools agenticConversationHistoryTools(
+            ConversationTranscript agenticConversationTranscript) {
+        return new ConversationHistoryTools(agenticConversationTranscript);
+    }
+
+    /** The built-in context blocks plus every {@link ContextContributor} bean of the host. */
+    @Bean
+    public SupervisorContextRenderer agenticSupervisorContextRenderer(ListableBeanFactory beanFactory) {
+        List<ContextContributor> contributors = new ArrayList<>(BuiltInContextContributors.all());
+        contributors.addAll(beanFactory.getBeansOfType(ContextContributor.class).values());
+        return new SupervisorContextRenderer(contributors);
+    }
+
+    @Bean
+    public ConversationSummarizer agenticConversationSummarizer(
+            Environment env,
+            ModelRegistry agenticModelRegistry,
+            DefinitionSource agentDefinitionSource,
+            MemorySettings agenticMemorySettings,
+            TokenCountEstimator agenticTokenCountEstimator) {
+        String profile = env.getProperty("agentic.memory.summary-model", "default");
+        if (!agenticModelRegistry.profileNames().contains(profile)) {
+            throw new DefinitionException("agentic.memory.summary-model: unknown model profile '" + profile
+                    + "' (known: " + agenticModelRegistry.profileNames() + ")");
+        }
+        return new ConversationSummarizer(
+                agenticModelRegistry.chatModel(profile),
+                prompt(agentDefinitionSource, "conversation-summary"),
+                agenticMemorySettings,
+                agenticTokenCountEstimator);
     }
 
     @Bean
@@ -160,11 +236,22 @@ public class AgenticFrameworkConfiguration {
             ToolSettings agenticToolSettings,
             TokenCountEstimator agenticTokenCountEstimator,
             SkillLibrary agenticSkillLibrary,
-            EnvelopeSettings agenticEnvelopeSettings) {
+            EnvelopeSettings agenticEnvelopeSettings,
+            MemorySettings agenticMemorySettings,
+            SupervisorContextRenderer agenticSupervisorContextRenderer,
+            Clock agenticClock) {
         Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
         var definitions = agentDefinitionSource.load();
         DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet(),
                 agenticSkillLibrary.names());
+        List<String> templateProblems = new ArrayList<>();
+        definitions.stream()
+                .filter(d -> d.isSupervisor())
+                .forEach(d -> templateProblems.addAll(
+                        agenticSupervisorContextRenderer.problems(d.systemPrompt(), d.origin())));
+        if (!templateProblems.isEmpty()) {
+            throw new DefinitionException(templateProblems);
+        }
         return new AgenticSystemBuilder(
                         agenticModelRegistry,
                         customAgents,
@@ -173,13 +260,37 @@ public class AgenticFrameworkConfiguration {
                         agenticToolSettings,
                         agenticTokenCountEstimator,
                         agenticSkillLibrary,
-                        agenticEnvelopeSettings)
+                        agenticEnvelopeSettings,
+                        agenticMemorySettings,
+                        new SpecialistContext(prompt(agentDefinitionSource, "specialist-context"), agenticClock))
                 .build(definitions);
     }
 
     @Bean(destroyMethod = "close")
-    public AgenticAssistant agenticAssistant(AgenticSystem agenticSystem, AgenticLimits agenticLimits) {
-        return new AgenticAssistant(agenticSystem, agenticLimits);
+    public AgenticAssistant agenticAssistant(
+            AgenticSystem agenticSystem,
+            AgenticLimits agenticLimits,
+            ConversationTranscript agenticConversationTranscript,
+            SupervisorContextRenderer agenticSupervisorContextRenderer,
+            ConversationSummarizer agenticConversationSummarizer,
+            Clock agenticClock) {
+        return new AgenticAssistant(agenticSystem, agenticLimits, agenticConversationTranscript,
+                agenticSupervisorContextRenderer, agenticConversationSummarizer, agenticClock);
+    }
+
+    /** A prompt file of the host, else the framework's default ({@code META-INF/agentic/prompts/<name>.md}). */
+    static String prompt(DefinitionSource source, String name) {
+        return source.promptFragment(name).orElseGet(() -> {
+            String path = "META-INF/agentic/prompts/" + name + ".md";
+            try (var in = AgenticFrameworkConfiguration.class.getClassLoader().getResourceAsStream(path)) {
+                if (in == null) {
+                    throw new DefinitionException("framework prompt not found: classpath:/" + path);
+                }
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new DefinitionException("cannot read classpath:/" + path, e);
+            }
+        });
     }
 
     /** Spring beans first, then ServiceLoader entries whose class is not already registered as a bean. */

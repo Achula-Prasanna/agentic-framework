@@ -64,6 +64,11 @@ public class ClasspathDefinitionSource implements DefinitionSource {
         }
     }
 
+    @Override
+    public Optional<String> promptFragment(String name) {
+        return loadFragment(name);
+    }
+
     /** The host's prompt fragment, else the framework's default of the same name (e.g. {@code skills-preamble}). */
     private Optional<String> loadFragment(String name) {
         for (String folder : List.of(promptsLocation, FRAMEWORK_PROMPTS)) {

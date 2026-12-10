@@ -55,6 +55,10 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `UntypedAgentBuilder.returnType(SpecialistResponse.class)`, `Capability.RESPONSE_FORMAT_JSON_SCHEMA` | Envelope (§11): JSON schema for models declaring structured output, LangChain4j's format instructions otherwise. |
 | `OutputGuardrail` (`successWith(text, result)`, `reprompt`) + `OutputGuardrailsConfig.maxRetries` | Envelope shape check and bounded repair; the parsed record is handed back, so LangChain4j's parser isn't used. |
 | Supervisor `errorHandler` → `ErrorRecoveryResult.result(...)` | An envelope still invalid after its repairs becomes `status=error` for the planner instead of failing the turn. |
+| `@V("supervisorContext")` on the supervisor method, `supervisorBuilder.beforeCall`, `TokenWindowChatMemory.alwaysKeepSystemMessageFirst(true)` | Per-turn supervisor context, turn-key clearing, planner token window (§8.9). |
+| `AgentBuilder.systemMessageTransformer(BiFunction<String, InvocationContext, String>)` | Today's date, time zone and locale appended to specialist prompts per call, read from the scope's `RequestContext`. |
+| `PromptTemplate` | Rendering the summarizer and specialist-context prompt files. |
+| `ChatMemoryAccess`, `AgenticScopeAccess` on `ConversationalSupervisor` | Tests read the planner memory and scope. |
 | `ToolErrorVisibleToLlm` | `ToolFailure` implements it; the error handler shows the message of any such exception (e.g. `activate_skill` with an unknown name). |
 
 Considered but not used:
@@ -84,6 +88,10 @@ Considered but not used:
 | `agentic-abc`: `ProjectGateway`, `TimeGateway`, `ResourceGateway`, `Page`/`PageRequest`, `MockAbcGateway`, `ProjectTools`/`TimeTools`/`ResourceTools` | ABC-specific, not a LangChain4j concern. A separate module keeps `agentic-core` generic; the tools are plain LangChain4j `@Tool` beans. |
 | `SkillLibrary` | LangChain4j loads skills but doesn't validate names/descriptions, check references from definitions, or read a location setting. Folders are loaded one by one (`loadSkill`) because `loadSkills` fails without naming the bad skill and reads only one classpath root. |
 | `SpecialistResponse`, `SpecialistResponses`, `SpecialistResponseGuardrail`, `EnvelopeSettings` | The envelope format is ours. Validation is shape only. `toString()` is the compact JSON because LangChain4j's planner shows `output.toString()` to the LLM. |
+| `ConversationTranscript` (+ in-memory), `Turn`, `ConversationSummary`, `EntityRegister`, `ConversationSummarizer`, `MemorySettings` | LangChain4j's `ChatMemory` stores messages for one model; it has no transcript of user-facing turns, no rolling summary of a multi-agent conversation and no entity register. |
+| `ContextContributor`, `SupervisorContextRenderer`, `BuiltInContextContributors`, `ConversationContext` | No way to compose a supervisor context from named data blocks; `PromptTemplate` fills variables but has no pluggable contributors. |
+| `SpecialistContext` | The transformer hook exists; reading the user from the scope and the wording file are ours. |
+| `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
 | `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (an envelope's JSON) as the answer; the user gets that envelope's `answer` (exact match). |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
@@ -113,23 +121,24 @@ Considered but not used:
    `plannerBuilder()` SPI) with our own prompt. That would mean taking over the supervisor logic, so it wasn't
    done in Phase 1.
 3. **When `maxAgentsInvocations` is reached**, LangChain4j returns the *last sub-agent's* raw response, not a
-   supervisor-written answer (`SupervisorPlanner.nextAction`). A unit test covers this.
+   supervisor-written answer (`SupervisorPlanner.nextAction`). A unit test covers this. Since step 5 that is an
+   envelope's JSON; `AgenticAssistant` shows its `answer` instead (exact match).
 4. **Sub-agents are fixed at `build()`.** `SupervisorAgentService` has no way to add or remove sub-agents
    later. Adding an agent at runtime means building a new supervisor. AgenticScopes live in a registry owned by
    each built supervisor, so a rebuild also drops in-memory conversations unless memory and scopes are
    persisted.
 5. **The supervisor context is written with `writeStateIfAbsent`.** It's stored once per conversation scope, so
-   a changed prompt only applies to new conversations, or after a restart. *Phase 2 passes it on every call
-   instead (§8.1).*
+   a changed prompt only applies to new conversations, or after a restart. *Resolved in Phase 2 step 6: passed on every call
+   through `@V("supervisorContext")` (§8.9).*
 6. **Scopes and memories are never evicted** in Phase 1. One AgenticScope and one chat memory are kept per
    conversation id for the life of the process. `ConversationalSupervisor.evictAgenticScope(id)` exists for a
    later session-end hook.
 7. **Scope state carries over between turns** in the same conversation (for example the previous `task`). The
-   supervisor always passes a fresh `task`, so this is harmless today. *Phase 2 clears the turn keys at the start
-   of each turn (§8.3).*
+   supervisor always passes a fresh `task`, so this is harmless today. *Resolved in Phase 2 step 6: a `beforeCall` hook
+   clears `task` and every definition's `outputKey` (§8.9).*
 8. **Memory window vs. delegation steps.** The planner's memory holds its own JSON steps. A turn with two
-   delegations uses about six messages, so `max-messages=20` covers roughly the last three turns. *Phase 2 moves
-   conversation continuity out of the planner memory into memory layers (§8.2).*
+   delegations uses about six messages, so `max-messages=20` covers roughly the last three turns. *Resolved in Phase 2 step 6: the planner
+   memory is a token window (`agentic.memory.planner-max-tokens`) and continuity comes from the memory layers.*
 9. **System prompts go through LangChain4j's `PromptTemplate`**, so a literal `{{x}}` in an agent prompt would
    be read as a variable. The validator rejects leftover `{{` after includes are resolved.
 10. **The LLM sees agent ids with a suffix** such as `project-specialist$0`, which LangChain4j assigns. It
@@ -333,6 +342,32 @@ for budgeting.
 - [Liu et al. – Lost in the Middle](https://arxiv.org/abs/2307.03172)
 - [MemGPT](https://arxiv.org/pdf/2310.08560), [SeCom](https://arxiv.org/pdf/2502.05589)
 - [LangChain4j SupervisorAgentService javadoc](https://docs.langchain4j.dev/apidocs/dev/langchain4j/agentic/supervisor/SupervisorAgentService.html)
+
+### 8.9 As built (Phase 2 step 6)
+
+- `AgenticAssistant.chat`: wait for a pending summary of this conversation → build `ConversationContext` (user, now in
+  the user's time zone, turns after the summary, summary, entity register) → render the supervisor definition with
+  the contributors → `supervisor.chat(id, message, requestContext, supervisorContext)` → append the `Turn` (with
+  envelopes) → if turns left the window, summarize in the background.
+- **L1 = every turn after the summary**, not strictly the last N: if a summary is late or fails, the turns stay
+  verbatim and nothing falls in a gap. Normally that is at most `agentic.memory.recent-turns` (6).
+- **L2**: `ConversationSummarizer` on the profile `agentic.memory.summary-model` (default `default`), prompt
+  `conversation-summary` (`{{summary}}`, `{{turns}}`, `{{maxTokens}}`). Runs off the user's path; the next turn of the
+  same conversation waits for it (up to the chat timeout). A failure is logged and retried after the next turn. An
+  over-cap summary is logged (enforcement: step 7).
+- **L3**: `EntityRegister.of(turns)`, one entry per (type, id), latest name and turn, newest first. No LLM.
+- **L4**: `conversation-history` agent (sample definition) selecting the `conversation` domain:
+  `conversation_search(query, limit)` (word overlap, ranked) and `conversation_get_turns(from, to)` (≤10 turns), both
+  limited to the conversation in the current `RequestContext`.
+- **Blocks**: `user`, `page`, `summary`, `entities`, `recentTurns` (built-in) plus any `ContextContributor` bean.
+  Each is rendered as `<data name="...">…</data>` (`(none)` when empty; `</data` inside content neutralised).
+  Startup fails on an unknown `{{context: name}}` or any other `{{` in the supervisor template.
+- **Specialists** stay without conversation memory; `specialist-context` (`{{today}}`, `{{weekday}}`,
+  `{{timeZone}}`, `{{locale}}`) is appended per call. A repair (step 5) happens inside one call only.
+- Tested: context changes per turn; one system message, first; turn keys cleared; entities from envelopes reach the
+  next context; summary replaces folded turns while L0 keeps all; a specialist sees only its prompt and task; dates
+  across time zones.
+- `agentic.memory.max-messages` is gone (a warning is logged if it is still set).
 
 ## 9. Tool binding (design agreed 2026-12-10, built in Phase 2)
 

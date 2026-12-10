@@ -7,8 +7,10 @@ import dev.langchain4j.agentic.AgenticServices;
 import dev.langchain4j.agentic.planner.AgentArgument;
 import dev.langchain4j.agentic.supervisor.SupervisorAgentService;
 import dev.langchain4j.agentic.supervisor.SupervisorResponseStrategy;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
+import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.memory.chat.TokenWindowChatMemory;
 import io.github.achulaprasanna.agentic.response.SpecialistResponse;
 import io.github.achulaprasanna.agentic.response.SpecialistResponseGuardrail;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
@@ -58,6 +60,8 @@ public class AgenticSystemBuilder {
     private final TokenCountEstimator tokenEstimator;
     private final SkillLibrary skills;
     private final EnvelopeSettings envelope;
+    private final MemorySettings memory;
+    private final SpecialistContext specialistContext;
 
     /**
      * @param customAgents   {@link CustomAgent} beans keyed by bean name
@@ -65,6 +69,8 @@ public class AgenticSystemBuilder {
      * @param tokenEstimator used to measure tool results against their cap
      * @param skills         the skills specialists may list
      * @param envelope       size cap and repair retries of specialist envelopes
+     * @param memory         the planner memory window
+     * @param specialistContext appends the user's date, time zone and locale to specialist prompts
      */
     public AgenticSystemBuilder(
             ModelRegistry models,
@@ -74,7 +80,9 @@ public class AgenticSystemBuilder {
             ToolSettings toolSettings,
             TokenCountEstimator tokenEstimator,
             SkillLibrary skills,
-            EnvelopeSettings envelope) {
+            EnvelopeSettings envelope,
+            MemorySettings memory,
+            SpecialistContext specialistContext) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
@@ -83,6 +91,8 @@ public class AgenticSystemBuilder {
         this.tokenEstimator = tokenEstimator;
         this.skills = skills;
         this.envelope = envelope;
+        this.memory = memory;
+        this.specialistContext = specialistContext;
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -111,13 +121,16 @@ public class AgenticSystemBuilder {
                 .supervisorBuilder(ConversationalSupervisor.class)
                 .name(supervisorDef.id())
                 .chatModel(models.chatModel(supervisorDef.model()))
-                .chatMemoryProvider(memoryId -> MessageWindowChatMemory.builder()
+                // planning scratch only (conversation continuity comes from the supervisor context): a small token
+                // window, system message kept first because the planner's system prompt changes every turn
+                .chatMemoryProvider(memoryId -> TokenWindowChatMemory.builder()
                         .id(memoryId)
-                        .maxMessages(limits.memoryMaxMessages())
+                        .maxTokens(memory.plannerMaxTokens(), tokenEstimator)
+                        .alwaysKeepSystemMessageFirst(true)
                         .build())
-                // LangChain4j's supervisor system prompt is fixed (PlannerAgent); the file body is appended to it
-                // as the "supervisor context" -- the only prompt hook the 1.24.1-beta34 builder offers.
-                .supervisorContext(supervisorDef.systemPrompt())
+                // the supervisor definition is a template rendered per turn and passed as @V("supervisorContext")
+                // (ConversationalSupervisor); the AgenticScope is per-turn scratch: clear the previous turn's keys
+                .beforeCall(scope -> clearTurnKeys(scope, turnKeys(definitions)))
                 // SUMMARY = return the 'response' the supervisor writes when it decides it is done, i.e. the
                 // supervisor itself writes the final user-facing answer (LAST would return the last sub-agent's).
                 .responseStrategy(SupervisorResponseStrategy.SUMMARY)
@@ -134,6 +147,19 @@ public class AgenticSystemBuilder {
             builder.outputKey(supervisorDef.outputKey());
         }
         return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder, toolBindingReport(subDefs));
+    }
+
+    /** {@code task} plus every definition's {@code outputKey}: taken from the definitions, not hard-coded. */
+    static List<String> turnKeys(List<AgentDefinition> definitions) {
+        List<String> keys = new ArrayList<>();
+        keys.add(TASK_KEY);
+        definitions.stream().map(AgentDefinition::outputKey).filter(java.util.Objects::nonNull).forEach(keys::add);
+        return List.copyOf(keys);
+    }
+
+    /** Runs after LangChain4j has written this call's arguments, so request, context and user are kept. */
+    static void clearTurnKeys(AgenticScope scope, List<String> keys) {
+        keys.forEach(k -> scope.writeState(k, null));
     }
 
     static ErrorRecoveryResult recoverFromInvalidEnvelope(ErrorContext context, InvocationRecorder recorder) {
@@ -197,6 +223,8 @@ public class AgenticSystemBuilder {
                 .description(d.description())
                 .chatModel(models.chatModel(d.model()))
                 .systemMessage(systemPrompt)
+                // no conversation memory: the user's date, time zone and locale are added per call instead
+                .systemMessageTransformer(specialistContext)
                 .userMessage("{{" + TASK_KEY + "}}")
                 .inputs(TASK_ARGUMENT)
                 // specialist-response-v1: a JSON schema for models declaring structured output, otherwise

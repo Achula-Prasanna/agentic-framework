@@ -40,7 +40,8 @@ class ClasspathDefinitionSourceTest {
                 .contains("activate_skill");
         assertThat(byId.get("alpha").systemPrompt()).doesNotContain("## Skills");
         assertThat(byId.get("echo").systemPrompt()).doesNotContain("## Your reply");
-        assertThat(byId.get("test-supervisor").systemPrompt()).isEqualTo("Route to the right agent. Be concise.");
+        assertThat(byId.get("test-supervisor").systemPrompt())
+                .startsWith("Route to the right agent. Be concise.\nUSER: {{context: user}}"); // kept for rendering
     }
 
     @Test

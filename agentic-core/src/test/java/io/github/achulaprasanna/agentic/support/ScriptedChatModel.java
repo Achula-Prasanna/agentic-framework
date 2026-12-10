@@ -27,6 +27,9 @@ public class ScriptedChatModel implements ChatModel {
 
     /** Marker from LangChain4j's PlannerAgent system prompt (1.24.1-beta34). */
     static final String PLANNER_MARKER = "You are a planner expert";
+    /** First words of the framework's default conversation-summary prompt. */
+    static final String SUMMARIZER_MARKER = "You maintain the running summary of a conversation";
+    private final Deque<String> summaryScript = new ArrayDeque<>();
 
     private final String name;
     private final Deque<String> plannerScript = new ArrayDeque<>();
@@ -67,6 +70,13 @@ public class ScriptedChatModel implements ChatModel {
         return this;
     }
 
+    /** Answers for summarizer calls, in order (default: "SUMMARY #n"). */
+    public synchronized ScriptedChatModel summaries(String... texts) {
+        summaryScript.clear();
+        summaryScript.addAll(List.of(texts));
+        return this;
+    }
+
     /** Answers for specialist calls, in order: {@link #toolCall} messages and/or {@link AiMessage#from(String)}. */
     public synchronized ScriptedChatModel specialist(AiMessage... replies) {
         specialistScript.clear();
@@ -96,7 +106,9 @@ public class ScriptedChatModel implements ChatModel {
         requests.add(request);
         String system = systemText(request.messages());
         String reply;
-        if (system.contains(PLANNER_MARKER)) {
+        if (lastUserText(request.messages()).startsWith(SUMMARIZER_MARKER)) {
+            reply = summaryScript.isEmpty() ? "SUMMARY #" + requests.size() : summaryScript.poll();
+        } else if (system.contains(PLANNER_MARKER)) {
             if (plannerScript.isEmpty()) {
                 throw new AssertionError("planner called more often than scripted");
             }

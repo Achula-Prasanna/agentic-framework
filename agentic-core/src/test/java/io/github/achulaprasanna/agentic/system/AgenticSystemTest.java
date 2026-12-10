@@ -275,7 +275,7 @@ class AgenticSystemTest {
     }
 
     @Test
-    void requestContextIsNotShownToThePlanner() {
+    void userAndPageReachThePlannerOnlyThroughTheirContextBlocks() {
         start(Map.of());
         model("default").plan("""
                 {"agentName": "done", "arguments": {"response": "hi"}}""");
@@ -283,8 +283,12 @@ class AgenticSystemTest {
         ctx.getBean(AgenticAssistant.class)
                 .chat(request("c1").withPage(new PageContext("project", "30123")), "Hi!");
 
-        // Phase 2 step 1 only plumbs the context; it reaches the supervisor prompt through context contributors
-        assertThat(model("default").requests().get(0).messages().toString()).doesNotContain("30123");
+        String system = systemText(model("default").requests().get(0));
+        assertThat(system)
+                .contains("<data name=\"user\">\nname: Pat Example\nlocale: en-US\ntime zone: UTC\ntoday: ")
+                .contains("<data name=\"page\">\nentity type: project\nentity id: 30123\n</data>")
+                .contains("<data name=\"summary\">\n(none)\n</data>")
+                .doesNotContain("RequestContext[");
     }
 
     @Test
@@ -500,6 +504,107 @@ class AgenticSystemTest {
     }
 
     @Test
+    void eachTurnGetsAFreshSupervisorContextOneSystemMessageAndAClearedScope() {
+        start(Map.of());
+        AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "A is fine."}}""");
+        assistant.chat(request("c1"), "How is A?");
+        model("default").plan("""
+                {"agentName": "done", "arguments": {"response": "You're welcome."}}""");
+        assistant.chat(request("c1"), "Thanks");
+
+        List<ChatRequest> planner = model("default").requests();
+        String first = systemText(planner.get(0));
+        String second = systemText(last(planner));
+        assertThat(first).contains("TURNS: <data name=\"recentTurns\">\n(none)\n</data>");
+        assertThat(second).contains("TURNS: <data name=\"recentTurns\">\nTurn 1 (")
+                .contains("User: How is A?\nAssistant: A is fine.");
+        // planner memory: exactly one system message, first, and it is this turn's
+        var memory = ctx.getBean(AgenticSystem.class).supervisor().getChatMemory("c1").messages();
+        assertThat(memory.get(0)).isInstanceOf(dev.langchain4j.data.message.SystemMessage.class);
+        assertThat(memory).filteredOn(m -> m instanceof dev.langchain4j.data.message.SystemMessage).hasSize(1);
+        assertThat(((dev.langchain4j.data.message.SystemMessage) memory.get(0)).text()).contains("Turn 1 (");
+        // scope hygiene: turn 1 wrote task and alphaAnswer; turn 2 called no agent, so both must be gone
+        var scope = ctx.getBean(AgenticSystem.class).supervisor().getAgenticScope("c1");
+        assertThat(scope.hasState("task")).isFalse();
+        assertThat(scope.hasState("alphaAnswer")).isFalse();
+        // L0: both turns recorded with their envelopes
+        var turns = assistant.transcript().turns("c1");
+        assertThat(turns).extracting(t -> t.userMessage()).containsExactly("How is A?", "Thanks");
+        assertThat(turns.get(0).results()).extracting(r -> r.agent()).containsExactly("alpha");
+    }
+
+    @Test
+    void entitiesFromEnvelopesFormTheRegisterTheSupervisorSees() {
+        start(Map.of());
+        AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "health of Apollo"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "Apollo is RED."}}""");
+        model("fast").specialist(AiMessage.from("""
+                {"status": "complete", "answer": "Apollo (30123) is RED.",
+                 "entities": [{"type": "project", "id": "30123", "name": "Apollo"}]}"""));
+        assistant.chat(request("c1"), "How is Apollo?");
+        model("default").plan("""
+                {"agentName": "done", "arguments": {"response": "ok"}}""");
+
+        assistant.chat(request("c1"), "What about that project's tasks?");
+
+        assertThat(systemText(last(model("default").requests())))
+                .contains("ENTITIES: <data name=\"entities\">\nproject 30123 \"Apollo\" (last mentioned in turn 1)\n</data>");
+    }
+
+    @Test
+    void turnsLeavingTheWindowAreSummarizedAndTheSummaryReplacesThem() {
+        start(Map.of("agentic.memory.recent-turns", "2"));
+        AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+        model("default").summaries("Turn 1: the user said hello.");
+        for (int i = 1; i <= 4; i++) {
+            model("default").plan("""
+                    {"agentName": "done", "arguments": {"response": "answer %d"}}""".formatted(i));
+            assistant.chat(request("c1"), "message " + i);
+        }
+
+        // after turn 3, turn 1 left the 2-turn window and was summarized; turn 4 saw the summary + turns 2 and 3
+        String fourth = systemText(last(model("default").requests().stream()
+                .filter(r -> r.messages().get(0) instanceof dev.langchain4j.data.message.SystemMessage)
+                .toList()));
+        assertThat(fourth).contains("SUMMARY: <data name=\"summary\">\nTurn 1: the user said hello.\n(covers turns 1-1)")
+                .contains("User: message 2").contains("User: message 3").doesNotContain("User: message 1");
+        assertThat(assistant.transcript().turns("c1")).hasSize(4); // L0 keeps every turn
+    }
+
+    @Test
+    void specialistsGetTheUsersDateButNoConversation() {
+        start(Map.of());
+        model("default").plan(
+                """
+                {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "ok"}}""");
+
+        ctx.getBean(AgenticAssistant.class).chat(request("c1"), "How is A?");
+
+        String system = systemText(model("fast").requests().get(0));
+        assertThat(system).startsWith("Alpha specialist.")
+                .contains("## Context\nToday is ")
+                .contains("in the user's time zone, UTC. The user's locale is en-US.");
+    }
+
+    @Test
+    void anUnknownContextBlockFailsStartupNamingTheFile() {
+        assertThatThrownBy(() -> start(Map.of("agentic.definitions.location", "classpath:/invalid-agents/bad-context/")))
+                .rootCause()
+                .hasMessageContaining("bad-context/supervisor.md: unknown context block 'weather'");
+    }
+
+    @Test
     void anUnknownSkillFailsStartupNamingTheFile() {
         assertThatThrownBy(() -> start(Map.of("agentic.skills.location", "classpath:/no-skills-here/")))
                 .rootCause()
@@ -512,8 +617,9 @@ class AgenticSystemTest {
         var binding = ctx.getBean(AgenticSystem.class).toolBinding();
 
         assertThat(binding.toolsByAgent()).containsExactly(Map.entry("gamma", List.of("abc_get_project")));
-        assertThat(binding.unselectedTools())
-                .containsExactly("abc_get_project_report", "abc_search_timesheets", "abc_untagged_lookup");
+        // the framework's recall tools have no agent in the test definitions
+        assertThat(binding.unselectedTools()).containsExactly("abc_get_project_report", "abc_search_timesheets",
+                "abc_untagged_lookup", "conversation_get_turns", "conversation_search");
         assertThat(binding.emptySelections()).isEmpty();
     }
 

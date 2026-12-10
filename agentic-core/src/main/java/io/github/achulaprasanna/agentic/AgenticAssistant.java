@@ -1,11 +1,21 @@
 package io.github.achulaprasanna.agentic;
 
+import io.github.achulaprasanna.agentic.context.ConversationContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
-import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import io.github.achulaprasanna.agentic.context.SupervisorContextRenderer;
+import io.github.achulaprasanna.agentic.memory.ConversationSummarizer;
+import io.github.achulaprasanna.agentic.memory.ConversationSummary;
+import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
+import io.github.achulaprasanna.agentic.memory.EntityRegister;
+import io.github.achulaprasanna.agentic.memory.Turn;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
-import java.util.Map;
+import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import java.time.Clock;
+import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -15,19 +25,27 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
- * Facade of the framework. Sends the user message to the LangChain4j supervisor and returns its answer plus the
- * sub-agents it chose to invoke. Java enforces only the wall-clock timeout here; the iteration limit is enforced by
- * LangChain4j ({@code maxAgentsInvocations}).
+ * Facade of the framework. For each user message it renders the supervisor context (the supervisor definition as a
+ * template, filled by the context contributors from the transcript, summary and entity register), sends the message
+ * to the LangChain4j supervisor, records the answered turn, and folds turns that leave the verbatim window into the
+ * rolling summary in the background. Java enforces the wall-clock timeout; LangChain4j enforces the iteration limit.
  */
 public class AgenticAssistant implements AutoCloseable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(AgenticAssistant.class);
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
     private final AgenticSystem system;
     private final AgenticLimits limits;
-    /** Java 17 compatible (no virtual threads): one daemon platform thread per in-flight chat call. */
+    private final ConversationTranscript transcript;
+    private final SupervisorContextRenderer contextRenderer;
+    private final ConversationSummarizer summarizer;
+    private final Clock clock;
+    /** Java 17 compatible (no virtual threads): daemon platform threads for chat calls and summaries. */
     private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
         Thread t = new Thread(runnable, "agentic-chat-" + THREAD_COUNTER.incrementAndGet());
         t.setDaemon(true);
@@ -35,10 +53,22 @@ public class AgenticAssistant implements AutoCloseable {
     });
     /** One turn at a time per conversation: the scope, memory and recorder are per conversation id. */
     private final Map<String, ReentrantLock> conversationLocks = new ConcurrentHashMap<>();
+    /** A summary still being written; the conversation's next turn waits for it. */
+    private final Map<String, Future<?>> pendingSummaries = new ConcurrentHashMap<>();
 
-    public AgenticAssistant(AgenticSystem system, AgenticLimits limits) {
+    public AgenticAssistant(
+            AgenticSystem system,
+            AgenticLimits limits,
+            ConversationTranscript transcript,
+            SupervisorContextRenderer contextRenderer,
+            ConversationSummarizer summarizer,
+            Clock clock) {
         this.system = system;
         this.limits = limits;
+        this.transcript = transcript;
+        this.contextRenderer = contextRenderer;
+        this.summarizer = summarizer;
+        this.clock = clock;
     }
 
     /**
@@ -68,38 +98,101 @@ public class AgenticAssistant implements AutoCloseable {
         ReentrantLock lock = conversationLocks.computeIfAbsent(conversationId, k -> new ReentrantLock());
         lock.lock();
         try {
+            awaitPendingSummary(conversationId);
+            List<Turn> turns = transcript.turns(conversationId);
+            String supervisorContext = contextRenderer.render(
+                    system.definition().systemPrompt(), conversationContext(context, turns));
             system.recorder().reset(conversationId);
             Future<String> call = executor.submit(
-                    () -> system.supervisor().chat(conversationId, userMessage, context));
-            try {
-                String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
-                List<SpecialistResult> results = system.recorder().drainResults(conversationId);
-                return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId),
-                        results);
-            } catch (TimeoutException e) {
-                call.cancel(true);
-                system.recorder().reset(conversationId);
-                throw new AgenticException("no answer within " + limits.timeout() + " (conversation "
-                        + conversationId + ")", e);
-            } catch (ExecutionException e) {
-                system.recorder().reset(conversationId);
-                Throwable cause = e.getCause();
-                if (cause instanceof RuntimeException re) {
-                    throw re;
-                }
-                throw new AgenticException("agent invocation failed", cause);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                call.cancel(true);
-                throw new AgenticException("interrupted", e);
-            }
+                    () -> system.supervisor().chat(conversationId, userMessage, context, supervisorContext));
+            AssistantReply reply = await(call, conversationId);
+            transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
+                    reply.answer(), reply.invokedAgents(), reply.specialistResults()));
+            scheduleSummary(conversationId);
+            return reply;
         } finally {
             lock.unlock();
         }
     }
 
+    /** The data the context blocks are rendered from: the turns after the summary are the verbatim ones. */
+    ConversationContext conversationContext(RequestContext context, List<Turn> turns) {
+        Optional<ConversationSummary> summary = transcript.summary(context.conversationId());
+        int through = summary.map(ConversationSummary::throughTurn).orElse(0);
+        List<Turn> recent = turns.stream().filter(t -> t.number() > through).toList();
+        return new ConversationContext(
+                context,
+                ZonedDateTime.now(clock.withZone(context.user().timeZone())),
+                recent,
+                summary,
+                EntityRegister.of(turns),
+                turns.size());
+    }
+
+    private AssistantReply await(Future<String> call, String conversationId) {
+        try {
+            String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
+            List<SpecialistResult> results = system.recorder().drainResults(conversationId);
+            return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId), results);
+        } catch (TimeoutException e) {
+            call.cancel(true);
+            system.recorder().reset(conversationId);
+            throw new AgenticException("no answer within " + limits.timeout() + " (conversation "
+                    + conversationId + ")", e);
+        } catch (ExecutionException e) {
+            system.recorder().reset(conversationId);
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new AgenticException("agent invocation failed", cause);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            call.cancel(true);
+            throw new AgenticException("interrupted", e);
+        }
+    }
+
+    /** After the answer: fold turns that left the verbatim window into the summary, off the user's path. */
+    private void scheduleSummary(String conversationId) {
+        if (summarizer.due(transcript.turns(conversationId), transcript.summary(conversationId)).isEmpty()) {
+            return;
+        }
+        pendingSummaries.put(conversationId, executor.submit(() -> {
+            try {
+                summarizer.update(conversationId, transcript);
+            } catch (RuntimeException e) {
+                // the turns stay in the verbatim window; the next turn tries again
+                LOG.warn("Conversation {}: summary update failed", conversationId, e);
+            }
+        }));
+    }
+
+    /** Waits (up to the chat timeout) for this conversation's summary update, so the next context includes it. */
+    private void awaitPendingSummary(String conversationId) {
+        Future<?> pending = pendingSummaries.remove(conversationId);
+        if (pending == null) {
+            return;
+        }
+        try {
+            pending.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            LOG.warn("Conversation {}: summary update still running; this turn uses the previous summary",
+                    conversationId);
+        } catch (ExecutionException e) {
+            LOG.warn("Conversation {}: summary update failed", conversationId, e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AgenticException("interrupted", e);
+        }
+    }
+
     public AgenticSystem system() {
         return system;
+    }
+
+    public ConversationTranscript transcript() {
+        return transcript;
     }
 
     @Override
