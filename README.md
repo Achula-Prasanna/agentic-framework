@@ -1,4 +1,4 @@
-# ABC Agentic Framework — Phase 1 (skeleton)
+# ABC Agentic Framework — Phase 2 (in progress)
 
 A reusable Java framework for LLM agents, built on **LangChain4j 1.24.1 / langchain4j-agentic 1.24.1-beta34**
 and **plain Spring 7.0.9** (no Spring Boot). It's meant to be embedded in ABC.
@@ -9,7 +9,8 @@ limits. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the known Lang
 
 ```
 agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven Enforcer rules
-├── agentic-core            the framework (definitions, models, agentic system builder, facade, Spring config)
+├── agentic-core            the framework (definitions, models, tools, agentic system builder, facade, Spring config)
+├── agentic-abc             ABC gateway SPI, the mock gateway (fixtures in mock-abc/) and the ten abc_ read tools
 └── agentic-sample          sample ABC agents, EchoCustomAgent, OllamaModelProvider, console demo
 ```
 
@@ -110,6 +111,27 @@ You are the Budget specialist ...
   unknown, there isn't exactly one supervisor, or a handler bean is missing. Every error message names the file.
 
 Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction.
+
+## ABC read tools and the mock gateway (Phase 2)
+
+`agentic-abc` holds what is ABC-specific. A host adds it with `@Import(AbcToolsConfiguration.class)` next to
+`@EnableAgenticFramework`, as the sample does.
+
+| Domain | Tools |
+|---|---|
+| `project` | `abc_search_projects`, `abc_get_project`, `abc_get_project_tasks`, `abc_get_project_health` |
+| `timesheet` | `abc_search_timesheets` (without `resourceId`: the current user's own), `abc_get_timesheet`, `abc_get_missing_timesheets` |
+| `resource` | `abc_search_resources`, `abc_get_resource_allocation`, `abc_get_overallocated_resources` |
+
+- Tools call only the gateway SPI (`ProjectGateway`, `TimeGateway`, `ResourceGateway`), passing the current
+  `UserContext`. In Phase 2 all three are `MockAbcGateway`; Phase 3 brings the real gateway.
+- The mock's fake data is in `agentic-abc/src/main/resources/mock-abc/`, with dates relative to today (see the
+  README there): projects Apollo (red), Borealis, Cygnus and Delta Office Move; six people, three of them
+  overallocated next month; last week's time sheets with a draft (Demo User, the console demo's user), a
+  rejection and a missing one.
+- Lists are paged: `limit` (default 20, max 50) and an opaque `cursor`. A result with more items says so with
+  `"truncated": true`, `total`, `returned`, `nextCursor` and a `hint`.
+- Unknown ids and bad arguments become `not_found` / `invalid_argument` errors the model can act on.
 
 ## Give an agent tools (no tool names in definitions)
 

@@ -26,6 +26,13 @@ class SampleWiringTest {
             assertThat(system.subAgents())
                     .filteredOn(d -> d.id().endsWith("-specialist"))
                     .allSatisfy(d -> assertThat(d.systemPrompt()).contains("NEVER make up data"));
+            // every specialist gets the abc_ tools of its domain, and every tool has an agent
+            var binding = system.toolBinding();
+            assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(4);
+            assertThat(binding.toolsByAgent().get("time-specialist")).hasSize(3);
+            assertThat(binding.toolsByAgent().get("resource-specialist")).hasSize(3);
+            assertThat(binding.unselectedTools()).isEmpty();
+            assertThat(binding.emptySelections()).isEmpty();
 
             ModelRegistry models = ctx.getBean(ModelRegistry.class);
             assertThat(models.chatModel("default")).isInstanceOf(OpenAiChatModel.class);

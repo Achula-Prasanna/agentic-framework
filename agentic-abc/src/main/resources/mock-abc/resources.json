@@ -1,0 +1,62 @@
+[
+  {
+    "id": "41001", "name": "Demo User", "userId": "demo.user", "role": "Developer", "department": "IT Delivery",
+    "skills": ["Java", "SQL", "Data migration"], "managerName": "Priya Sharma", "capacityHours": 160,
+    "allocations": [
+      {"month": "month+0", "projectId": "30123", "hours": 120},
+      {"month": "month+1", "projectId": "30123", "hours": 120},
+      {"month": "month+2", "projectId": "30123", "hours": 80}
+    ]
+  },
+  {
+    "id": "41002", "name": "Pat Example", "userId": "pat", "role": "Data Engineer", "department": "Finance IT",
+    "skills": ["SQL", "Data warehousing", "Python"], "managerName": "Marco Rossi", "capacityHours": 160,
+    "allocations": [
+      {"month": "month+0", "projectId": "30124", "hours": 140},
+      {"month": "month+1", "projectId": "30124", "hours": 140},
+      {"month": "month+2", "projectId": "30124", "hours": 140}
+    ]
+  },
+  {
+    "id": "41003", "name": "Priya Sharma", "userId": "priya.sharma", "role": "Project Manager", "department": "IT Delivery",
+    "skills": ["Project management", "Vendor management"], "managerName": "Tom Okafor", "capacityHours": 160,
+    "allocations": [
+      {"month": "month+0", "projectId": "30123", "hours": 150},
+      {"month": "month+1", "projectId": "30123", "hours": 150},
+      {"month": "month+1", "projectId": "30125", "hours": 40},
+      {"month": "month+2", "projectId": "30123", "hours": 120}
+    ]
+  },
+  {
+    "id": "41004", "name": "Marco Rossi", "userId": "marco.rossi", "role": "Architect", "department": "IT Delivery",
+    "skills": ["Java", "Integration", "Data warehousing"], "managerName": "Tom Okafor", "capacityHours": 160,
+    "allocations": [
+      {"month": "month+0", "projectId": "30123", "hours": 60},
+      {"month": "month+0", "projectId": "30124", "hours": 60},
+      {"month": "month+0", "projectId": "30125", "hours": 40},
+      {"month": "month+1", "projectId": "30124", "hours": 100},
+      {"month": "month+1", "projectId": "30125", "hours": 90},
+      {"month": "month+2", "projectId": "30124", "hours": 80},
+      {"month": "month+2", "projectId": "30125", "hours": 60}
+    ]
+  },
+  {
+    "id": "41005", "name": "Lena Fischer", "userId": "lena.fischer", "role": "UX Designer", "department": "Digital",
+    "skills": ["UX", "Mobile"], "managerName": "Tom Okafor", "capacityHours": 120,
+    "allocations": [
+      {"month": "month+0", "projectId": "30125", "hours": 100},
+      {"month": "month+1", "projectId": "30125", "hours": 80},
+      {"month": "month+2", "projectId": "30124", "hours": 60}
+    ]
+  },
+  {
+    "id": "41006", "name": "Tom Okafor", "userId": "tom.okafor", "role": "Test Lead", "department": "Quality",
+    "skills": ["Testing", "Automation"], "managerName": "Priya Sharma", "capacityHours": 160,
+    "allocations": [
+      {"month": "month+0", "projectId": "30123", "hours": 80},
+      {"month": "month+1", "projectId": "30123", "hours": 160},
+      {"month": "month+1", "projectId": "30125", "hours": 20},
+      {"month": "month+2", "projectId": "30125", "hours": 100}
+    ]
+  }
+]

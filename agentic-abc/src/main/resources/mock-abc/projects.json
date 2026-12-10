@@ -1,0 +1,108 @@
+[
+  {
+    "id": "30123",
+    "name": "Apollo",
+    "description": "Replatforming of the customer self-service portal.",
+    "status": "ACTIVE",
+    "managerId": "41003",
+    "managerName": "Priya Sharma",
+    "start": "today-120d",
+    "finish": "today+60d",
+    "percentComplete": 55,
+    "health": {
+      "overall": "RED", "schedule": "RED", "cost": "AMBER", "issues": "RED",
+      "openIssues": 7, "openRisks": 4,
+      "comment": "Integration testing is three weeks behind because of delays in the vendor's API.",
+      "asOf": "today-2d"
+    },
+    "milestones": [
+      {"name": "Design sign-off", "due": "today-90d", "status": "COMPLETED"},
+      {"name": "Integration testing complete", "due": "today+10d", "status": "AT_RISK"},
+      {"name": "Go-live", "due": "today+60d", "status": "PLANNED"}
+    ],
+    "tasks": [
+      {"id": "T-3012301", "name": "Portal UX design", "status": "COMPLETED", "assigneeName": "Lena Fischer", "start": "today-120d", "finish": "today-90d", "percentComplete": 100},
+      {"id": "T-3012302", "name": "Build customer API layer", "status": "IN_PROGRESS", "assigneeName": "Marco Rossi", "start": "today-85d", "finish": "today-5d", "percentComplete": 80},
+      {"id": "T-3012303", "name": "Vendor API integration", "status": "IN_PROGRESS", "assigneeName": "Priya Sharma", "start": "today-60d", "finish": "today-10d", "percentComplete": 45},
+      {"id": "T-3012304", "name": "Integration testing", "status": "NOT_STARTED", "assigneeName": "Tom Okafor", "start": "today-20d", "finish": "today+10d", "percentComplete": 0},
+      {"id": "T-3012305", "name": "Data migration", "status": "IN_PROGRESS", "assigneeName": "Demo User", "start": "today-30d", "finish": "today+30d", "percentComplete": 35},
+      {"id": "T-3012306", "name": "Go-live preparation", "status": "NOT_STARTED", "assigneeName": "Priya Sharma", "start": "today+30d", "finish": "today+60d", "percentComplete": 0}
+    ]
+  },
+  {
+    "id": "30124",
+    "name": "Borealis",
+    "description": "Data warehouse modernization for finance reporting.",
+    "status": "ACTIVE",
+    "managerId": "41004",
+    "managerName": "Marco Rossi",
+    "start": "today-60d",
+    "finish": "today+150d",
+    "percentComplete": 30,
+    "health": {
+      "overall": "GREEN", "schedule": "GREEN", "cost": "GREEN", "issues": "GREEN",
+      "openIssues": 1, "openRisks": 2,
+      "comment": "On track. First data marts delivered.",
+      "asOf": "today-1d"
+    },
+    "milestones": [
+      {"name": "Architecture approved", "due": "today-40d", "status": "COMPLETED"},
+      {"name": "Finance data mart live", "due": "today+45d", "status": "ON_TRACK"},
+      {"name": "Legacy reports retired", "due": "today+150d", "status": "PLANNED"}
+    ],
+    "tasks": [
+      {"id": "T-3012401", "name": "Source system analysis", "status": "COMPLETED", "assigneeName": "Marco Rossi", "start": "today-60d", "finish": "today-40d", "percentComplete": 100},
+      {"id": "T-3012402", "name": "Finance data mart", "status": "IN_PROGRESS", "assigneeName": "Pat Example", "start": "today-35d", "finish": "today+45d", "percentComplete": 40},
+      {"id": "T-3012403", "name": "Report migration", "status": "NOT_STARTED", "assigneeName": "Lena Fischer", "start": "today+40d", "finish": "today+140d", "percentComplete": 0}
+    ]
+  },
+  {
+    "id": "30125",
+    "name": "Cygnus",
+    "description": "Mobile field-service app for technicians.",
+    "status": "ACTIVE",
+    "managerId": "41005",
+    "managerName": "Lena Fischer",
+    "start": "today-45d",
+    "finish": "today+90d",
+    "percentComplete": 25,
+    "health": {
+      "overall": "AMBER", "schedule": "GREEN", "cost": "AMBER", "issues": "GREEN",
+      "openIssues": 2, "openRisks": 3,
+      "comment": "Contractor rates above plan; forecast 8% over budget.",
+      "asOf": "today-3d"
+    },
+    "milestones": [
+      {"name": "Prototype demo", "due": "today-10d", "status": "COMPLETED"},
+      {"name": "Pilot with 20 technicians", "due": "today+40d", "status": "ON_TRACK"}
+    ],
+    "tasks": [
+      {"id": "T-3012501", "name": "Prototype", "status": "COMPLETED", "assigneeName": "Lena Fischer", "start": "today-45d", "finish": "today-10d", "percentComplete": 100},
+      {"id": "T-3012502", "name": "Offline sync", "status": "IN_PROGRESS", "assigneeName": "Marco Rossi", "start": "today-10d", "finish": "today+30d", "percentComplete": 20},
+      {"id": "T-3012503", "name": "Pilot rollout", "status": "NOT_STARTED", "assigneeName": "Tom Okafor", "start": "today+30d", "finish": "today+45d", "percentComplete": 0}
+    ]
+  },
+  {
+    "id": "30126",
+    "name": "Delta Office Move",
+    "description": "Move of the Delta office to the new building.",
+    "status": "COMPLETED",
+    "managerId": "41006",
+    "managerName": "Tom Okafor",
+    "start": "today-200d",
+    "finish": "today-30d",
+    "percentComplete": 100,
+    "health": {
+      "overall": "GREEN", "schedule": "GREEN", "cost": "GREEN", "issues": "GREEN",
+      "openIssues": 0, "openRisks": 0,
+      "comment": "Closed.",
+      "asOf": "today-30d"
+    },
+    "milestones": [
+      {"name": "Move complete", "due": "today-30d", "status": "COMPLETED"}
+    ],
+    "tasks": [
+      {"id": "T-3012601", "name": "Move", "status": "COMPLETED", "assigneeName": "Tom Okafor", "start": "today-60d", "finish": "today-30d", "percentComplete": 100}
+    ]
+  }
+]

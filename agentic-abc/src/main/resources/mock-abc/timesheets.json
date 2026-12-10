@@ -1,0 +1,28 @@
+[
+  {"id": "50001", "resourceId": "41001", "week": "week-2", "status": "APPROVED", "submittedOn": "week-1", "approverName": "Priya Sharma",
+   "lines": [{"projectId": "30123", "taskName": "Data migration", "hours": 38}]},
+  {"id": "50002", "resourceId": "41001", "week": "week-1", "status": "DRAFT",
+   "lines": [{"projectId": "30123", "taskName": "Data migration", "hours": 24}]},
+
+  {"id": "50003", "resourceId": "41002", "week": "week-2", "status": "APPROVED", "submittedOn": "week-1", "approverName": "Marco Rossi",
+   "lines": [{"projectId": "30124", "taskName": "Finance data mart", "hours": 40}]},
+  {"id": "50004", "resourceId": "41002", "week": "week-1", "status": "SUBMITTED", "submittedOn": "week+0", "approverName": "Marco Rossi",
+   "lines": [{"projectId": "30124", "taskName": "Finance data mart", "hours": 36}, {"projectId": "30124", "taskName": "Source system analysis", "hours": 4}]},
+
+  {"id": "50005", "resourceId": "41003", "week": "week-2", "status": "APPROVED", "submittedOn": "week-1", "approverName": "Tom Okafor",
+   "lines": [{"projectId": "30123", "taskName": "Vendor API integration", "hours": 40}]},
+  {"id": "50006", "resourceId": "41003", "week": "week-1", "status": "SUBMITTED", "submittedOn": "week+0", "approverName": "Tom Okafor",
+   "lines": [{"projectId": "30123", "taskName": "Vendor API integration", "hours": 44}]},
+
+  {"id": "50007", "resourceId": "41004", "week": "week-1", "status": "APPROVED", "submittedOn": "week+0", "approverName": "Tom Okafor",
+   "lines": [{"projectId": "30123", "taskName": "Build customer API layer", "hours": 20}, {"projectId": "30124", "taskName": "Source system analysis", "hours": 12}, {"projectId": "30125", "taskName": "Offline sync", "hours": 8}]},
+
+  {"id": "50008", "resourceId": "41005", "week": "week-2", "status": "APPROVED", "submittedOn": "week-1", "approverName": "Tom Okafor",
+   "lines": [{"projectId": "30125", "taskName": "Prototype", "hours": 30}]},
+  {"id": "50009", "resourceId": "41005", "week": "week-1", "status": "REJECTED", "submittedOn": "week+0", "approverName": "Tom Okafor",
+   "rejectionReason": "Hours booked to the completed Prototype task; please book them to Offline sync.",
+   "lines": [{"projectId": "30125", "taskName": "Prototype", "hours": 30}]},
+
+  {"id": "50010", "resourceId": "41006", "week": "week-2", "status": "SUBMITTED", "submittedOn": "week-1", "approverName": "Priya Sharma",
+   "lines": [{"projectId": "30123", "taskName": "Integration testing", "hours": 20}]}
+]

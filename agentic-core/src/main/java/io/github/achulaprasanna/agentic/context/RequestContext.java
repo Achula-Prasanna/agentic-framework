@@ -1,5 +1,6 @@
 package io.github.achulaprasanna.agentic.context;
 
+import dev.langchain4j.agentic.scope.AgenticScope;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -27,6 +28,22 @@ public record RequestContext(String conversationId, UserContext user, PageContex
 
     public RequestContext withPage(PageContext newPage) {
         return new RequestContext(conversationId, user, newPage);
+    }
+
+    /**
+     * The current turn's context, for a {@code @Tool} method that declares an {@code AgenticScope} parameter
+     * (LangChain4j injects the scope and leaves it out of the tool's schema).
+     *
+     * @throws IllegalStateException if the tool runs outside an agent call or the scope has no context: a wiring
+     *     error, never something to work around by running without a user
+     */
+    public static RequestContext from(AgenticScope scope) {
+        RequestContext context = scope == null ? null : scope.readState(SCOPE_KEY, null);
+        if (context == null) {
+            throw new IllegalStateException("No RequestContext in the AgenticScope: tools must run inside an agent"
+                    + " call started by AgenticAssistant.chat(RequestContext, ...)");
+        }
+        return context;
     }
 
     public Optional<PageContext> pageContext() {

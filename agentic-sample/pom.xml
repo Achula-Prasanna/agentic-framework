@@ -18,6 +18,11 @@
             <groupId>io.github.achulaprasanna.agentic</groupId>
             <artifactId>agentic-core</artifactId>
         </dependency>
+        <!-- ABC gateway SPI, the mock gateway and the abc_ read tools -->
+        <dependency>
+            <groupId>io.github.achulaprasanna.agentic</groupId>
+            <artifactId>agentic-abc</artifactId>
+        </dependency>
 
         <!-- Second ModelProvider, added from OUTSIDE the framework to prove the extension point. -->
         <dependency>

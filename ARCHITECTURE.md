@@ -76,6 +76,7 @@ Considered but not used:
 | `ToolSource`, `BeanToolSource` | LangChain4j scans tools only from objects handed to `AiServices.tools(...)`; there is no Spring bean scan and no common interface for "a supplier of specs + executors" that MCP could implement later. |
 | `ToolCatalog`, `ToolMetadata`, `ToolSelection`, `ToolCriterion` | LangChain4j has no tag-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
 | `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
+| `agentic-abc`: `ProjectGateway`, `TimeGateway`, `ResourceGateway`, `Page`/`PageRequest`, `MockAbcGateway`, `ProjectTools`/`TimeTools`/`ResourceTools` | ABC-specific, not a LangChain4j concern. A separate module keeps `agentic-core` generic; the tools are plain LangChain4j `@Tool` beans. |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
 
 ## 5. Extension points for later phases
@@ -86,6 +87,7 @@ Considered but not used:
 | `ModelProvider` | `OpenAiCompatibleModelProvider` (+ `OllamaModelProvider` in the sample) | Anthropic, Azure OpenAI, ABC-managed endpoints |
 | `CustomAgent` | `EchoCustomAgent` (sample) | ABC-integrated Java agents |
 | Memory | `chatMemoryProvider` → `MessageWindowChatMemory` (in-memory) | `MessageWindowChatMemory.builder().chatMemoryStore(...)` for persistence; `AgenticScopePersister.setStore(...)` for scopes |
+| `ProjectGateway`, `TimeGateway`, `ResourceGateway` (`agentic-abc`) | `MockAbcGateway` (JSON fixtures) | Phase 3: real implementation running as the user, selectable per module |
 | `ToolSource` | `BeanToolSource` (`@Tool` Spring beans); host `ToolSource` beans are added too | an MCP source adapting `McpToolProvider` (7.3) |
 | Observability | `InvocationRecorder` | more `AgentListener`s; `AgentListener.forAiServiceListeners(...)` |
 
@@ -405,6 +407,21 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
   can replace the `TokenCountEstimator` bean.
 - `AgenticSystem.toolBinding()` holds the startup snapshot (tools per agent, unselected tools, empty selections) for
   the Phase 3 health endpoint.
+
+### 9.5 The abc_ read tools (Phase 2 step 3)
+
+- Ten READ tools in `agentic-abc` (README lists them), tagged `abc.domain` = `project`, `timesheet` or `resource`.
+  Each specialist selects its domain; startup reports no unselected tool.
+- The tools take an `AgenticScope` parameter and read the user with `RequestContext.from(scope)`, which throws
+  if there is no context: a tool never runs without a user.
+- Tools only convert arguments, call the gateway and write compact JSON (ISO dates, nulls left out). Paging is
+  the gateway's (`Page.of`); the cursor is opaque base64 of the offset.
+- The mock interprets "no resource id" in a time sheet query as the user's own (via `userId` in the fixtures). It
+  ignores the user for visibility; the real gateway must not.
+- **Open for Phase 3:** these tools are named like ABC's embedded tools. If ABC's own `abc_…` beans become
+  visible to `BeanToolSource`, the catalog fails on duplicate names, by design. Phase 3 must either use ABC's
+  tools and drop ours, or keep ours on the real gateway and not expose ABC's beans. The decision belongs to the
+  Phase 3 discovery.
 
 Open for the Phase 3 discovery: whether our configuration, imported into ABC's context, can see ABC's `@Tool`
 beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only relevant to external clients).

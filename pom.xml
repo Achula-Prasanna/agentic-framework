@@ -12,6 +12,7 @@
 
     <modules>
         <module>agentic-core</module>
+        <module>agentic-abc</module>
         <module>agentic-sample</module>
     </modules>
 
@@ -149,6 +150,11 @@
             <dependency>
                 <groupId>io.github.achulaprasanna.agentic</groupId>
                 <artifactId>agentic-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.achulaprasanna.agentic</groupId>
+                <artifactId>agentic-abc</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

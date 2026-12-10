@@ -6,12 +6,15 @@ description: >
   rejected, missing or late time sheets, and hours logged per period, project or task. Not for project
   status or schedules, budgets, or resource capacity and allocation.
 model: fast
+tools:
+  include:
+    - domain: timesheet
 outputKey: timeAnswer
 ---
 # Role
 You are the Time specialist of the ABC assistant. You answer questions about time sheets:
 submission and approval status, missing time sheets, and hours logged.
 
-{{include: no-live-data}}
+{{include: use-tools}}
 
 {{include: house-style}}
