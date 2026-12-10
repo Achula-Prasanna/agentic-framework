@@ -2,12 +2,13 @@ package io.github.achulaprasanna.agentic;
 
 import io.github.achulaprasanna.agentic.context.ConversationContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
-import io.github.achulaprasanna.agentic.context.SupervisorContextRenderer;
+import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.memory.ConversationSummarizer;
 import io.github.achulaprasanna.agentic.memory.ConversationSummary;
 import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
 import io.github.achulaprasanna.agentic.memory.EntityRegister;
 import io.github.achulaprasanna.agentic.memory.Turn;
+import io.github.achulaprasanna.agentic.model.CurrentAgent;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import java.time.Clock;
@@ -30,7 +31,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Facade of the framework. For each user message it renders the supervisor context (the supervisor definition as a
- * template, filled by the context contributors from the transcript, summary and entity register), sends the message
+ * template, filled by the context contributors from the transcript, summary and entity register, trimmed to the
+ * context budget), sends the message
  * to the LangChain4j supervisor, records the answered turn, and folds turns that leave the verbatim window into the
  * rolling summary in the background. Java enforces the wall-clock timeout; LangChain4j enforces the iteration limit.
  */
@@ -42,7 +44,7 @@ public class AgenticAssistant implements AutoCloseable {
     private final AgenticSystem system;
     private final AgenticLimits limits;
     private final ConversationTranscript transcript;
-    private final SupervisorContextRenderer contextRenderer;
+    private final ContextBudget contextBudget;
     private final ConversationSummarizer summarizer;
     private final Clock clock;
     /** Java 17 compatible (no virtual threads): daemon platform threads for chat calls and summaries. */
@@ -60,13 +62,13 @@ public class AgenticAssistant implements AutoCloseable {
             AgenticSystem system,
             AgenticLimits limits,
             ConversationTranscript transcript,
-            SupervisorContextRenderer contextRenderer,
+            ContextBudget contextBudget,
             ConversationSummarizer summarizer,
             Clock clock) {
         this.system = system;
         this.limits = limits;
         this.transcript = transcript;
-        this.contextRenderer = contextRenderer;
+        this.contextBudget = contextBudget;
         this.summarizer = summarizer;
         this.clock = clock;
     }
@@ -100,11 +102,17 @@ public class AgenticAssistant implements AutoCloseable {
         try {
             awaitPendingSummary(conversationId);
             List<Turn> turns = transcript.turns(conversationId);
-            String supervisorContext = contextRenderer.render(
+            String supervisorContext = contextBudget.render(
                     system.definition().systemPrompt(), conversationContext(context, turns));
             system.recorder().reset(conversationId);
-            Future<String> call = executor.submit(
-                    () -> system.supervisor().chat(conversationId, userMessage, context, supervisorContext));
+            Future<String> call = executor.submit(() -> {
+                CurrentAgent.reset();
+                try {
+                    return system.supervisor().chat(conversationId, userMessage, context, supervisorContext);
+                } finally {
+                    CurrentAgent.reset();
+                }
+            });
             AssistantReply reply = await(call, conversationId);
             transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
                     reply.answer(), reply.invokedAgents(), reply.specialistResults()));

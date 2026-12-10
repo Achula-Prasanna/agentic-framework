@@ -32,6 +32,9 @@ public class OpenAiCompatibleModelProvider implements ModelProvider {
             // LangChain4j then sends a JSON-schema response format for structured return types
             builder.supportedCapabilities(Capability.RESPONSE_FORMAT_JSON_SCHEMA);
         }
+        if (p.maxOutputTokens() != null) {
+            builder.maxTokens(p.maxOutputTokens());
+        }
         if (p.temperature() != null) {
             builder.temperature(p.temperature());
         }

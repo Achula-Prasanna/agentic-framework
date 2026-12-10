@@ -80,6 +80,7 @@ it exists:
 | `agentic.models.location` | `classpath:/models.yaml` |
 | `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
 | `agentic.limits.timeout` | `120s` (per `chat(...)` call) |
+| `agentic.context.max-tokens` | `3000` (supervisor context; trimmed in a fixed order when over) |
 | `agentic.memory.recent-turns` | `6` (turns the supervisor sees verbatim; older ones are summarized) |
 | `agentic.memory.summary-max-tokens` | `400` (size the rolling summary is asked to keep) |
 | `agentic.memory.summary-model` | `default` (model profile that writes the summary) |
@@ -265,6 +266,16 @@ profiles:
 ```
 
 Then point any agent at it with `model: fast`. Each agent can use a different profile.
+
+### Budgets
+
+- `contextWindow` on a profile turns on the startup fit check for every agent that uses it; the error names the
+  file and shows the sum (e.g. `tool results 5x2000 10000`). `maxOutputTokens` caps replies.
+- The supervisor context is kept within `agentic.context.max-tokens`: older verbatim turns go first (the recall
+  agent can still read them), then the least recently mentioned entities, then the summary is cut to
+  `agentic.memory.summary-max-tokens`, then the newest turn. Policy, user, page and date are never cut.
+- Every model call is logged with its profile, agent and token usage on logger `io.github.achulaprasanna.agentic.usage`
+  (INFO), e.g. `profile=fast agent=project-specialist inputTokens=1134 outputTokens=96`.
 
 ## Add a model provider
 

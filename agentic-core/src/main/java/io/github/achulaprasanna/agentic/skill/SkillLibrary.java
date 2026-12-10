@@ -126,6 +126,10 @@ public class SkillLibrary {
         }
     }
 
+    public java.util.Optional<Skill> skill(String name) {
+        return java.util.Optional.ofNullable(skills.get(name));
+    }
+
     public Set<String> names() {
         return skills.keySet();
     }

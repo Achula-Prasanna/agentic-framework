@@ -2,6 +2,9 @@
 # String values may use ${ENV_VAR:default}. API keys: only the NAME of an env var (apiKeyEnv), never the key.
 # structuredOutput: true if the model/server honours a JSON-schema response format; specialists then get their
 # envelope through a schema. Otherwise (default false) LangChain4j asks for the JSON in the prompt.
+# contextWindow: the model's window in tokens. When set, startup checks that every agent using the profile fits
+#   (prompt + tools + maxToolCalls x tool-result cap + ...), and fails naming the file if not.
+# maxOutputTokens: cap on one reply, sent to the server.
 profiles:
   # LM Studio (OpenAI-compatible). Used by the demo.
   default:
@@ -20,6 +23,7 @@ profiles:
     temperature: 0.2
     timeout: 120s
     structuredOutput: "${LMSTUDIO_STRUCTURED_OUTPUT:false}"   # LM Studio supports it for most models
+    # contextWindow: 32768       # set to the context length the model is LOADED with in LM Studio
 
   # Hosted OpenAI (needs OPENAI_API_KEY in the environment).
   openai:
@@ -27,6 +31,8 @@ profiles:
     modelName: "${OPENAI_MODEL:gpt-4o-mini}"
     temperature: 0.1
     structuredOutput: true
+    contextWindow: 128000
+    maxOutputTokens: 2000
     timeout: 60s
     apiKeyEnv: OPENAI_API_KEY
 

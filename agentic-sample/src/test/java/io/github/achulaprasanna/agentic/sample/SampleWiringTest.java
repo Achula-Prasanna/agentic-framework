@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.model.ObservedChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import java.util.List;
@@ -51,9 +52,11 @@ class SampleWiringTest {
                     });
 
             ModelRegistry models = ctx.getBean(ModelRegistry.class);
-            assertThat(models.chatModel("default")).isInstanceOf(OpenAiChatModel.class);
+            // every registry model is wrapped for the usage log; the provider's model is inside
+            assertThat(((ObservedChatModel) models.chatModel("default")).delegate()).isInstanceOf(OpenAiChatModel.class);
             // second provider, discovered through META-INF/services of this module
-            assertThat(models.chatModel("local-ollama")).isInstanceOf(OllamaChatModel.class);
+            assertThat(((ObservedChatModel) models.chatModel("local-ollama")).delegate())
+                    .isInstanceOf(OllamaChatModel.class);
             assertThat(ctx.getBean("echoCustomAgent")).isInstanceOf(EchoCustomAgent.class);
         }
     }

@@ -58,6 +58,8 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `@V("supervisorContext")` on the supervisor method, `supervisorBuilder.beforeCall`, `TokenWindowChatMemory.alwaysKeepSystemMessageFirst(true)` | Per-turn supervisor context, turn-key clearing, planner token window (§8.9). |
 | `AgentBuilder.systemMessageTransformer(BiFunction<String, InvocationContext, String>)` | Today's date, time zone and locale appended to specialist prompts per call, read from the scope's `RequestContext`. |
 | `PromptTemplate` | Rendering the summarizer and specialist-context prompt files. |
+| `ChatModelListener` (via `ChatModel.listeners()`), `TokenUsage` | Per-call token usage log, attributed to the running agent. |
+| `PlannerAgent`'s `@SystemMessage` (read by reflection) | Measuring LangChain4j's fixed planner prompt for the supervisor fit check. |
 | `ChatMemoryAccess`, `AgenticScopeAccess` on `ConversationalSupervisor` | Tests read the planner memory and scope. |
 | `ToolErrorVisibleToLlm` | `ToolFailure` implements it; the error handler shows the message of any such exception (e.g. `activate_skill` with an unknown name). |
 
@@ -92,6 +94,9 @@ Considered but not used:
 | `ContextContributor`, `SupervisorContextRenderer`, `BuiltInContextContributors`, `ConversationContext` | No way to compose a supervisor context from named data blocks; `PromptTemplate` fills variables but has no pluggable contributors. |
 | `SpecialistContext` | The transformer hook exists; reading the user from the scope and the wording file are ours. |
 | `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
+| `ContextBudget` | No context-assembly budgeting in LangChain4j (`TokenWindowChatMemory` evicts whole messages of one memory; our context is one rendered system-prompt section). |
+| `BudgetCheck` | No startup check that an agent's prompt, tools and loop fit a model's window. |
+| `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
 | `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (an envelope's JSON) as the answer; the user gets that envelope's `answer` (exact match). |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
@@ -368,6 +373,22 @@ for budgeting.
   next context; summary replaces folded turns while L0 keeps all; a specialist sees only its prompt and task; dates
   across time zones.
 - `agentic.memory.max-messages` is gone (a warning is logged if it is still set).
+
+### 8.10 As built (Phase 2 step 7)
+
+- **Profiles**: `contextWindow`, `maxOutputTokens` (OpenAI-compatible → `maxTokens`, Ollama → `numPredict`).
+- **Fit check** (`BudgetCheck`, at startup, only for profiles with `contextWindow`):
+  supervisor = planner prompt (measured from LangChain4j, ~370) + agent cards + `agentic.context.max-tokens` +
+  `agentic.memory.planner-max-tokens` + one envelope + request reserve 300 + reply (`maxOutputTokens` or 500);
+  specialist = prompt with skills list and date context + task 300 + tool specs + `maxToolCalls` × the largest
+  selected result cap + skill bodies + one repair (2 × envelope) + reply (≥ envelope cap). Also fails when a
+  specialist profile's `maxOutputTokens` is below the envelope cap. Deliberately worst-case.
+- **Trimming** (`ContextBudget`): order as in §8.5; dropped turns are announced in the `recentTurns` block with a
+  pointer to the recall agent; the summary cut keeps whole words and is marked `[summary shortened]`. If the
+  context is still over budget, it is used with a warning (only the template or a custom block can cause that).
+- **Usage log** (`io.github.achulaprasanna.agentic.usage`, INFO): profile, agent, reported input/output tokens, or an
+  estimate (messages only, without tool specs) when the model reports none.
+- Not covered by the fit check: the summarizer call (its input is one or a few turns plus a capped summary).
 
 ## 9. Tool binding (design agreed 2026-12-10, built in Phase 2)
 

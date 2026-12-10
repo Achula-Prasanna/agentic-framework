@@ -2,6 +2,8 @@ package io.github.achulaprasanna.agentic.system;
 
 import io.github.achulaprasanna.agentic.SpecialistResult;
 import io.github.achulaprasanna.agentic.response.SpecialistResponse;
+import io.github.achulaprasanna.agentic.model.CurrentAgent;
+import dev.langchain4j.agentic.observability.AgentInvocationError;
 import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
@@ -27,6 +29,7 @@ public class InvocationRecorder implements AgentListener {
 
     @Override
     public void beforeAgentInvocation(AgentRequest request) {
+        CurrentAgent.enter(request.agentName());
         if (supervisorName.equals(request.agentName())) {
             return;
         }
@@ -38,6 +41,7 @@ public class InvocationRecorder implements AgentListener {
 
     @Override
     public void afterAgentInvocation(AgentResponse response) {
+        CurrentAgent.exit();
         Object memoryId = response.agenticScope() == null ? null : response.agenticScope().memoryId();
         if (response.output() instanceof SpecialistResponse envelope) {
             recordResult(memoryId, response.agentName(), envelope);
@@ -52,6 +56,11 @@ public class InvocationRecorder implements AgentListener {
         if (memoryId != null) {
             results.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(new SpecialistResult(agentName, envelope));
         }
+    }
+
+    @Override
+    public void onAgentInvocationError(AgentInvocationError error) {
+        CurrentAgent.exit();
     }
 
     @Override

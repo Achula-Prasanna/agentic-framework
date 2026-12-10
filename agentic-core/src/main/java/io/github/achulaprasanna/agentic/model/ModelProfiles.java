@@ -30,7 +30,8 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 public final class ModelProfiles {
 
     private static final Set<String> KEYS =
-            Set.of("provider", "modelName", "baseUrl", "temperature", "timeout", "apiKeyEnv", "structuredOutput");
+            Set.of("provider", "modelName", "baseUrl", "temperature", "timeout", "apiKeyEnv", "structuredOutput", "contextWindow",
+                    "maxOutputTokens");
 
     private ModelProfiles() {}
 
@@ -79,7 +80,9 @@ public final class ModelProfiles {
                     duration(str(p, "timeout", placeholders), where),
                     apiKeyEnv,
                     apiKey,
-                    bool(p, "structuredOutput", where, placeholders)));
+                    bool(p, "structuredOutput", where, placeholders),
+                    positiveInt(p, "contextWindow", where, placeholders),
+                    positiveInt(p, "maxOutputTokens", where, placeholders)));
         }
         if (result.isEmpty()) {
             throw new DefinitionException(origin + ": no profiles defined");
@@ -90,6 +93,24 @@ public final class ModelProfiles {
     private static String str(Map<String, Object> p, String key, UnaryOperator<String> placeholders) {
         Object v = p.get(key);
         return v == null ? null : blankToNull(placeholders.apply(String.valueOf(v)));
+    }
+
+    /** A whole number > 0, also as a (placeholder) string; {@code null} when absent. */
+    private static Integer positiveInt(Map<String, Object> p, String key, String where, UnaryOperator<String> ph) {
+        Object v = p.get(key);
+        if (v == null) {
+            return null;
+        }
+        String s = v instanceof Number n ? String.valueOf(n) : ph.apply(String.valueOf(v)).strip();
+        try {
+            int i = Integer.parseInt(s);
+            if (i > 0) {
+                return i;
+            }
+        } catch (NumberFormatException e) {
+            // reported below
+        }
+        throw new DefinitionException(where + ": '" + key + "' must be a whole number > 0, was '" + s + "'");
     }
 
     /** {@code true}/{@code false}, also as a (placeholder) string, e.g. {@code "${STRUCTURED:false}"}. */

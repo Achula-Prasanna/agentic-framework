@@ -13,6 +13,7 @@ import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.context.BuiltInContextContributors;
+import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.context.ContextContributor;
 import io.github.achulaprasanna.agentic.context.SupervisorContextRenderer;
 import io.github.achulaprasanna.agentic.memory.ConversationHistoryTools;
@@ -21,6 +22,7 @@ import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
 import io.github.achulaprasanna.agentic.memory.InMemoryConversationTranscript;
 import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
+import io.github.achulaprasanna.agentic.system.BudgetCheck;
 import io.github.achulaprasanna.agentic.system.SpecialistContext;
 import java.time.Clock;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
@@ -57,6 +59,7 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.models.location      = classpath:/models.yaml
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s
+ * agentic.context.max-tokens    = 3000
  * agentic.memory.recent-turns   = 6
  * agentic.memory.summary-max-tokens = 400
  * agentic.memory.planner-max-tokens = 2000
@@ -128,6 +131,18 @@ public class AgenticFrameworkConfiguration {
         return new SupervisorContextRenderer(contributors);
     }
 
+    /** {@code agentic.context.max-tokens} (3000): the size cap of the rendered supervisor context. */
+    @Bean
+    public ContextBudget agenticContextBudget(
+            Environment env,
+            SupervisorContextRenderer agenticSupervisorContextRenderer,
+            TokenCountEstimator agenticTokenCountEstimator,
+            MemorySettings agenticMemorySettings) {
+        return new ContextBudget(agenticSupervisorContextRenderer, agenticTokenCountEstimator,
+                env.getProperty("agentic.context.max-tokens", Integer.class, 3000),
+                agenticMemorySettings.summaryMaxTokens());
+    }
+
     @Bean
     public ConversationSummarizer agenticConversationSummarizer(
             Environment env,
@@ -156,7 +171,10 @@ public class AgenticFrameworkConfiguration {
 
     @Bean
     public ModelRegistry agenticModelRegistry(
-            Environment env, ResourceLoader resourceLoader, ListableBeanFactory beanFactory) {
+            Environment env,
+            ResourceLoader resourceLoader,
+            ListableBeanFactory beanFactory,
+            TokenCountEstimator agenticTokenCountEstimator) {
         String location = env.getProperty("agentic.models.location", "classpath:/models.yaml");
         Resource resource = resourceLoader.getResource(location);
         if (!resource.exists()) {
@@ -179,7 +197,8 @@ public class AgenticFrameworkConfiguration {
                     }
                 },
                 System::getenv); // API keys: environment variables only
-        return new ModelRegistry(profiles, modelProviders(beanFactory, resourceLoader.getClassLoader()));
+        return new ModelRegistry(profiles, modelProviders(beanFactory, resourceLoader.getClassLoader()),
+                agenticTokenCountEstimator);
     }
 
     @Bean
@@ -239,6 +258,7 @@ public class AgenticFrameworkConfiguration {
             EnvelopeSettings agenticEnvelopeSettings,
             MemorySettings agenticMemorySettings,
             SupervisorContextRenderer agenticSupervisorContextRenderer,
+            ContextBudget agenticContextBudget,
             Clock agenticClock) {
         Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
         var definitions = agentDefinitionSource.load();
@@ -252,6 +272,10 @@ public class AgenticFrameworkConfiguration {
         if (!templateProblems.isEmpty()) {
             throw new DefinitionException(templateProblems);
         }
+        String specialistContextTemplate = prompt(agentDefinitionSource, "specialist-context");
+        BudgetCheck.check(definitions, new BudgetCheck.Inputs(agenticModelRegistry, agenticToolCatalog,
+                agenticToolSettings, agenticSkillLibrary, agenticEnvelopeSettings, agenticContextBudget.maxTokens(),
+                agenticMemorySettings.plannerMaxTokens(), specialistContextTemplate, agenticTokenCountEstimator));
         return new AgenticSystemBuilder(
                         agenticModelRegistry,
                         customAgents,
@@ -262,7 +286,7 @@ public class AgenticFrameworkConfiguration {
                         agenticSkillLibrary,
                         agenticEnvelopeSettings,
                         agenticMemorySettings,
-                        new SpecialistContext(prompt(agentDefinitionSource, "specialist-context"), agenticClock))
+                        new SpecialistContext(specialistContextTemplate, agenticClock))
                 .build(definitions);
     }
 
@@ -271,11 +295,11 @@ public class AgenticFrameworkConfiguration {
             AgenticSystem agenticSystem,
             AgenticLimits agenticLimits,
             ConversationTranscript agenticConversationTranscript,
-            SupervisorContextRenderer agenticSupervisorContextRenderer,
+            ContextBudget agenticContextBudget,
             ConversationSummarizer agenticConversationSummarizer,
             Clock agenticClock) {
         return new AgenticAssistant(agenticSystem, agenticLimits, agenticConversationTranscript,
-                agenticSupervisorContextRenderer, agenticConversationSummarizer, agenticClock);
+                agenticContextBudget, agenticConversationSummarizer, agenticClock);
     }
 
     /** A prompt file of the host, else the framework's default ({@code META-INF/agentic/prompts/<name>.md}). */

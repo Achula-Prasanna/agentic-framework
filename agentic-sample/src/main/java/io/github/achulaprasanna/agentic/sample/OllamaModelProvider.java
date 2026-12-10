@@ -27,6 +27,9 @@ public class OllamaModelProvider implements ModelProvider {
         if (p.structuredOutput()) {
             builder.supportedCapabilities(Capability.RESPONSE_FORMAT_JSON_SCHEMA);
         }
+        if (p.maxOutputTokens() != null) {
+            builder.numPredict(p.maxOutputTokens());
+        }
         if (p.temperature() != null) {
             builder.temperature(p.temperature());
         }

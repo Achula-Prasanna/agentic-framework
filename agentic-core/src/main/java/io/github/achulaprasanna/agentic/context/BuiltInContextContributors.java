@@ -54,9 +54,18 @@ public final class BuiltInContextContributors {
                         .collect(Collectors.joining("\n")));
     }
 
-    /** The turns not yet in the summary, oldest first, so the newest turn is last. */
+    /**
+     * The turns not yet in the summary, oldest first, so the newest turn is last. If the budget left older ones out,
+     * a line says so (they are still reachable through the recall tools).
+     */
     public static ContextContributor recentTurns() {
-        return named("recentTurns", ctx -> ctx.recentTurns().isEmpty() ? null : TurnFormat.format(ctx.recentTurns()));
+        return named("recentTurns", ctx -> {
+            String omitted = ctx.omittedTurns() == 0 ? "" : "(" + ctx.omittedTurns()
+                    + " older turn(s) left out for space; the conversation-history agent can read them)\n\n";
+            return ctx.recentTurns().isEmpty() && omitted.isEmpty()
+                    ? null
+                    : (omitted + TurnFormat.format(ctx.recentTurns())).strip();
+        });
     }
 
     static String entity(EntityRegister.Entry e) {

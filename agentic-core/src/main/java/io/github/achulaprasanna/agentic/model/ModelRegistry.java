@@ -1,7 +1,9 @@
 package io.github.achulaprasanna.agentic.model;
 
 import io.github.achulaprasanna.agentic.definition.DefinitionException;
+import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +21,18 @@ public class ModelRegistry {
     private final List<ModelProvider> providers;
     private final Map<String, ChatModel> models = new ConcurrentHashMap<>();
 
+    private final TokenCountEstimator estimator;
+
     public ModelRegistry(Map<String, ModelProfile> profiles, List<ModelProvider> providers) {
+        this(profiles, providers, new OpenAiTokenCountEstimator("gpt-4o"));
+    }
+
+    /** @param estimator used by the usage log when a model reports no token usage */
+    public ModelRegistry(Map<String, ModelProfile> profiles, List<ModelProvider> providers,
+            TokenCountEstimator estimator) {
         this.profiles = Map.copyOf(profiles);
         this.providers = List.copyOf(providers);
+        this.estimator = estimator;
         checkEveryProfileHasAProvider();
     }
 
@@ -39,7 +50,9 @@ public class ModelRegistry {
 
     public ChatModel chatModel(String profileName) {
         ModelProfile profile = profile(profileName);
-        return models.computeIfAbsent(profileName, n -> providerFor(profile).create(profile));
+        // one instance per profile, wrapped so every call is logged with its token usage
+        return models.computeIfAbsent(profileName,
+                n -> new ObservedChatModel(providerFor(profile).create(profile), n, estimator));
     }
 
     private ModelProvider providerFor(ModelProfile profile) {

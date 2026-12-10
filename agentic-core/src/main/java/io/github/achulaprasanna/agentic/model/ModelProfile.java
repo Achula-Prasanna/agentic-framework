@@ -17,6 +17,9 @@ import java.util.Objects;
  * @param structuredOutput the model honours a JSON-schema response format ({@code structuredOutput: true}); providers
  *                    then declare LangChain4j's {@code RESPONSE_FORMAT_JSON_SCHEMA} capability, otherwise structured
  *                    replies are requested through prompt instructions
+ * @param contextWindow the model's context window in tokens ({@code contextWindow}), or {@code null} if not declared;
+ *                    when declared, startup checks that every agent using the profile fits
+ * @param maxOutputTokens cap on one reply ({@code maxOutputTokens}), passed to the provider, or {@code null}
  */
 public record ModelProfile(
         String name,
@@ -27,7 +30,9 @@ public record ModelProfile(
         Duration timeout,
         String apiKeyEnv,
         String apiKey,
-        boolean structuredOutput) {
+        boolean structuredOutput,
+        Integer contextWindow,
+        Integer maxOutputTokens) {
 
     public ModelProfile {
         Objects.requireNonNull(name, "name");
@@ -44,13 +49,14 @@ public record ModelProfile(
             Duration timeout,
             String apiKeyEnv,
             String apiKey) {
-        this(name, provider, modelName, baseUrl, temperature, timeout, apiKeyEnv, apiKey, false);
+        this(name, provider, modelName, baseUrl, temperature, timeout, apiKeyEnv, apiKey, false, null, null);
     }
 
     @Override
     public String toString() {
         return "ModelProfile[name=" + name + ", provider=" + provider + ", modelName=" + modelName + ", baseUrl="
                 + baseUrl + ", temperature=" + temperature + ", timeout=" + timeout + ", apiKeyEnv=" + apiKeyEnv
-                + ", apiKey=" + (apiKey == null ? "<none>" : "****") + ", structuredOutput=" + structuredOutput + "]";
+                + ", apiKey=" + (apiKey == null ? "<none>" : "****") + ", structuredOutput=" + structuredOutput + ", contextWindow=" + contextWindow + ", maxOutputTokens="
+                + maxOutputTokens + "]";
     }
 }
