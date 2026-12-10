@@ -624,6 +624,16 @@ class AgenticSystemTest {
     }
 
     @Test
+    void aSelectorThatMatchesNoToolIsReportedWithItsFileButDoesNotFailStartup() {
+        start(Map.of("agentic.definitions.location", "classpath:/empty-selection-agents/"));
+
+        var binding = ctx.getBean(AgenticSystemHolder.class).current().toolBinding();
+
+        assertThat(binding.emptySelections()).containsExactly("classpath:/empty-selection-agents/lonely.md");
+        assertThat(binding.toolsByAgent()).containsEntry("lonely", List.of());
+    }
+
+    @Test
     void aNewTaggedToolReachesTheAgentWithoutChangingItsDefinition() {
         start(Map.of(), ExtraToolConfig.class);
 

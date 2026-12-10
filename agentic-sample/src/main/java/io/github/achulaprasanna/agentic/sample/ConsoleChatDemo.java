@@ -6,6 +6,7 @@ import io.github.achulaprasanna.agentic.context.PageContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
 import io.github.achulaprasanna.agentic.context.UserContext;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +23,8 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
  * locale and time zone.
  *
  * <p>Commands: {@code /new} starts a new conversation, {@code /page <type> <id>} simulates being on a ABC page
- * (e.g. {@code /page project 30123}), {@code /page} clears it, {@code /quit} exits.
+ * (e.g. {@code /page project 30123}), {@code /page} clears it, {@code /reload} reloads the agent files (useful with
+ * {@code agentic.definitions.directory}), {@code /quit} exits.
  */
 public final class ConsoleChatDemo {
 
@@ -34,12 +36,12 @@ public final class ConsoleChatDemo {
     public static void main(String[] args) throws Exception {
         try (var ctx = new AnnotationConfigApplicationContext(SampleConfiguration.class)) {
             AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
-            AgenticSystem system = ctx.getBean(AgenticSystem.class);
+            AgenticSystem system = assistant.system();
             System.out.println("Supervisor '" + system.definition().id() + "' with sub-agents "
-                    + system.registeredSubAgentNames());
+                    + system.registeredSubAgentNames() + " (graph " + system.version() + ")");
             System.out.println("Signed in as " + DEMO_USER.displayName() + " (" + DEMO_USER.userId() + ").");
             System.out.println("Type a message (/new = new conversation, /page <type> <id> = set page, "
-                    + "/quit = exit).");
+                    + "/reload = reload agent files, /quit = exit).");
 
             RequestContext request = RequestContext.of(UUID.randomUUID().toString(), DEMO_USER);
             var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
@@ -53,6 +55,12 @@ public final class ConsoleChatDemo {
                 if (command.equals("/new")) {
                     request = RequestContext.of(UUID.randomUUID().toString(), DEMO_USER);
                     System.out.println("(new conversation)");
+                    continue;
+                }
+                if (command.equals("/reload")) {
+                    var result = ctx.getBean(AgenticSystemHolder.class).reload();
+                    System.out.println("(" + result.outcome() + ", graph " + result.version() + ")");
+                    result.problems().forEach(p -> System.out.println("  - " + p));
                     continue;
                 }
                 if (command.equals("/page") || command.startsWith("/page ")) {
@@ -70,7 +78,11 @@ public final class ConsoleChatDemo {
                     System.out.println("assistant> " + reply.answer());
                     System.out.println("  [agents invoked: "
                             + (reply.invokedAgents().isEmpty() ? "none" : String.join(", ", reply.invokedAgents()))
-                            + "]");
+                            + "; graph " + reply.graphVersion() + "]");
+                    reply.specialistResults().forEach(r -> System.out.println("  [" + r.agent() + ": "
+                            + r.response().status() + (r.response().entities().isEmpty() ? "" : ", entities "
+                            + r.response().entities().stream().map(e -> e.type() + " " + e.id()).toList())
+                            + "]"));
                 } catch (RuntimeException e) {
                     System.out.println("error> " + e.getMessage());
                 }

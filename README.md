@@ -1,11 +1,14 @@
-# ABC Agentic Framework — Phase 2 (in progress)
+# ABC Agentic Framework — Phase 2 (agent capabilities)
 
 A reusable Java framework for LLM agents, built on **LangChain4j 1.24.1 / langchain4j-agentic 1.24.1-beta34**
 and **plain Spring 7.0.9** (no Spring Boot). It's meant to be embedded in ABC.
 
 Agents are defined in `.md` or `.json` files. A LangChain4j **supervisor** LLM decides which agent(s) to call,
-based on their descriptions. Java only loads the definitions, builds the agents, wires the models and enforces
-limits. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the known LangChain4j limitations.
+based on their descriptions. Specialists answer with read-only ABC tools (mock data in Phase 2), skills, and a
+structured `specialist-response-v1` envelope; the supervisor keeps the conversation through memory layers
+(transcript, recent turns, summary, entity register, recall agent). Java loads the files, builds the agents,
+enforces limits and budgets, and hot-reloads edited files. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design
+and [docs/phase-2-report.md](docs/phase-2-report.md) for what Phase 2 delivered.
 
 ```
 agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven Enforcer rules
@@ -24,7 +27,7 @@ agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven
 
 ```bash
 mvn verify            # compile, unit tests (scripted ChatModel, no LLM), enforcer rules
-mvn verify -Pllm      # ONLY the @Tag("llm") routing tests, against the model in models.yaml
+mvn verify -Pllm      # ONLY the @Tag("llm") tests (routing + Phase 2 acceptance), against the model in models.yaml
 ```
 
 ## Run the demo (LM Studio)
@@ -36,14 +39,21 @@ mvn -q install -DskipTests
 mvn -q -pl agentic-sample exec:java
 ```
 
+Example (the wording depends on the model):
+
 ```
-you> What's the status of project Apollo?
-assistant> I'd look up project Apollo's overall status, schedule, milestones ... Live data isn't connected yet ...
-  [agents invoked: project-specialist]
+you> What's the health of project Apollo?
+assistant> Apollo (30123) is RED: integration testing is three weeks behind because of the vendor's API ...
+  [agents invoked: project-specialist; graph 1-3f9c2a1b]
+  [project-specialist: complete, entities [project 30123]]
 ```
 
-`/new` starts a new conversation, `/page project 30123` simulates being on a ABC page (`/page` clears it) and
-`/quit` exits. Phase 2 has no identity resolution, so the demo runs as a fixed test user (`demo.user`). To see the supervisor's routing decisions in the log, set
+The data comes from the mock gateway (`agentic-abc/src/main/resources/mock-abc/`). Things to try: "Who is
+overallocated next month and are they on Apollo?", "Did I submit last week's timesheet?", "Why was Lena's
+timesheet rejected?", then "What about that project?" after asking about one.
+
+`/new` starts a new conversation, `/page project 30123` simulates being on a ABC page (`/page` clears it),
+`/reload` reloads the agent files and `/quit` exits. Phase 2 has no identity resolution, so the demo runs as a fixed test user (`demo.user`). To see the supervisor's routing decisions in the log, set
 `org.slf4j.simpleLogger.log.dev.langchain4j.agentic.supervisor=info` in
 `agentic-sample/src/main/resources/simplelogger.properties`.
 
@@ -63,12 +73,16 @@ UserContext user = new UserContext("pat", "Pat Example", Locale.US, ZoneId.of("E
 RequestContext request = RequestContext.of(conversationId, user)
         .withPage(new PageContext("project", "30123"));       // optional: the page the user is on
 AssistantReply reply = assistant.chat(request, "Who is overallocated next month?");
-reply.answer();          // the supervisor's final answer
-reply.invokedAgents();   // e.g. [resource-specialist]
+reply.answer();             // the supervisor's final answer
+reply.invokedAgents();      // e.g. [resource-specialist]
+reply.specialistResults();  // each specialist's envelope (status, entities, evidence, ...)
+reply.graphVersion();       // which loaded agent graph answered
 ```
 
-The `RequestContext` is written to the turn's LangChain4j `AgenticScope` under the key `requestContext`, where
-tools and custom agents read it. It reaches the supervisor's prompt through context contributors (Phase 2, step 6).
+For the ABC tools add `@Import(AbcToolsConfiguration.class)` (module `agentic-abc`). The `RequestContext` is
+written to the turn's LangChain4j `AgenticScope` under the key `requestContext`, where tools and custom agents
+read it (`RequestContext.from(scope)`). It reaches the supervisor's prompt through the `user` and `page` context
+blocks.
 
 Properties are all optional and read from the Spring `Environment`. `classpath:agentic.properties` is loaded if
 it exists:
