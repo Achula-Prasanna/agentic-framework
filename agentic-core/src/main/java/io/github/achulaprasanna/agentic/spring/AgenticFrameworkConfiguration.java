@@ -10,6 +10,7 @@ import io.github.achulaprasanna.agentic.definition.PromptFragments;
 import io.github.achulaprasanna.agentic.system.AgenticSystemFactory;
 import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import io.github.achulaprasanna.agentic.system.DefinitionWatcher;
+import io.github.achulaprasanna.agentic.system.HotReload;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
@@ -31,7 +32,6 @@ import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import io.github.achulaprasanna.agentic.tool.ToolSource;
-import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -51,6 +51,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
+import org.springframework.core.task.TaskDecorator;
 
 /**
  * Plain Spring 7 configuration of the framework. Import it into a host context, or use
@@ -68,6 +69,7 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * agentic.memory.summary-max-tokens = 400
  * agentic.memory.planner-max-tokens = 2000
  * agentic.memory.summary-model  = default
+ * agentic.memory.idle-timeout   = 2h       (0 = keep until AgenticAssistant.endConversation)
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.skills.location        = classpath:/skills/
@@ -78,12 +80,19 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * agentic.reload.debounce        = 500ms
  * </pre>
  *
+ * Optional host bean: a Spring {@code TaskDecorator} named {@code agenticTaskDecorator}, applied to every task the
+ * framework runs on its own threads (to carry security context, MDC, tenant, ...).
+ *
+ * <p>All beans have framework types, so adding the framework never adds a second bean of a type the host injects.
  * A host can replace a bean (e.g. {@code agentDefinitionSource}) by defining one with the same name; plain Spring
  * contexts allow bean-definition overriding by default.
  */
 @Configuration(proxyBeanMethods = false)
 @PropertySource(value = "classpath:agentic.properties", ignoreResourceNotFound = true)
 public class AgenticFrameworkConfiguration {
+
+    /** Bean name of the optional {@link TaskDecorator} applied to every task the framework runs on its own threads. */
+    public static final String TASK_DECORATOR = "agenticTaskDecorator";
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AgenticFrameworkConfiguration.class);
 
@@ -105,13 +114,20 @@ public class AgenticFrameworkConfiguration {
         return new MemorySettings(
                 env.getProperty("agentic.memory.recent-turns", Integer.class, d.recentTurns()),
                 env.getProperty("agentic.memory.summary-max-tokens", Integer.class, d.summaryMaxTokens()),
-                env.getProperty("agentic.memory.planner-max-tokens", Integer.class, d.plannerMaxTokens()));
+                env.getProperty("agentic.memory.planner-max-tokens", Integer.class, d.plannerMaxTokens()),
+                env.containsProperty("agentic.memory.idle-timeout")
+                        ? ModelProfiles.duration(env.getProperty("agentic.memory.idle-timeout"),
+                                "agentic.memory.idle-timeout")
+                        : d.idleTimeout());
     }
 
-    /** Time source for "today" in contexts and turn timestamps; a host or a test may replace it. */
+    /**
+     * The framework's clock and token counter, as one framework-typed bean (see {@link AgenticRuntime}). o200k (GPT-4o's
+     * tokenizer) is exact for OpenAI models and a close enough estimate for others.
+     */
     @Bean
-    public Clock agenticClock() {
-        return Clock.systemUTC();
+    public AgenticRuntime agenticRuntime() {
+        return new AgenticRuntime(Clock.systemUTC(), new OpenAiTokenCountEstimator("gpt-4o"));
     }
 
     /** Phase 2 keeps transcripts in memory; Phase 4 adds persistent implementations. */
@@ -143,9 +159,9 @@ public class AgenticFrameworkConfiguration {
     public ContextBudget agenticContextBudget(
             Environment env,
             SupervisorContextRenderer agenticSupervisorContextRenderer,
-            TokenCountEstimator agenticTokenCountEstimator,
+            AgenticRuntime agenticRuntime,
             MemorySettings agenticMemorySettings) {
-        return new ContextBudget(agenticSupervisorContextRenderer, agenticTokenCountEstimator,
+        return new ContextBudget(agenticSupervisorContextRenderer, agenticRuntime.tokenCountEstimator(),
                 env.getProperty("agentic.context.max-tokens", Integer.class, 3000),
                 agenticMemorySettings.summaryMaxTokens());
     }
@@ -155,14 +171,14 @@ public class AgenticFrameworkConfiguration {
             Environment env,
             ModelRegistry agenticModelRegistry,
             MemorySettings agenticMemorySettings,
-            TokenCountEstimator agenticTokenCountEstimator) {
+            AgenticRuntime agenticRuntime) {
         String profile = env.getProperty("agentic.memory.summary-model", "default");
         if (!agenticModelRegistry.profileNames().contains(profile)) {
             throw new DefinitionException("agentic.memory.summary-model: unknown model profile '" + profile
                     + "' (known: " + agenticModelRegistry.profileNames() + ")");
         }
         return new ConversationSummarizer(
-                agenticModelRegistry.chatModel(profile), agenticMemorySettings, agenticTokenCountEstimator);
+                agenticModelRegistry.chatModel(profile), agenticMemorySettings, agenticRuntime.tokenCountEstimator());
     }
 
     /**
@@ -194,7 +210,7 @@ public class AgenticFrameworkConfiguration {
             Environment env,
             ResourceLoader resourceLoader,
             ListableBeanFactory beanFactory,
-            TokenCountEstimator agenticTokenCountEstimator) {
+            AgenticRuntime agenticRuntime) {
         String location = env.getProperty("agentic.models.location", "classpath:/models.yaml");
         Resource resource = resourceLoader.getResource(location);
         if (!resource.exists()) {
@@ -218,7 +234,7 @@ public class AgenticFrameworkConfiguration {
                 },
                 System::getenv); // API keys: environment variables only
         return new ModelRegistry(profiles, modelProviders(beanFactory, resourceLoader.getClassLoader()),
-                agenticTokenCountEstimator);
+                agenticRuntime.tokenCountEstimator());
     }
 
     @Bean
@@ -229,14 +245,6 @@ public class AgenticFrameworkConfiguration {
                 env.getProperty("agentic.tools.max-calls", Integer.class, d.maxToolCalls()));
     }
 
-    /**
-     * Measures tool results against their cap. o200k (GPT-4o's tokenizer) is exact for OpenAI models and a close
-     * enough estimate for others; a host can replace this bean with a model-specific estimator.
-     */
-    @Bean
-    public TokenCountEstimator agenticTokenCountEstimator() {
-        return new OpenAiTokenCountEstimator("gpt-4o");
-    }
 
     /**
      * Every tool agents may select: {@code @Tool} methods of Spring beans, plus any {@link ToolSource} beans the
@@ -272,12 +280,11 @@ public class AgenticFrameworkConfiguration {
             AgenticLimits agenticLimits,
             ToolCatalog agenticToolCatalog,
             ToolSettings agenticToolSettings,
-            TokenCountEstimator agenticTokenCountEstimator,
+            AgenticRuntime agenticRuntime,
             EnvelopeSettings agenticEnvelopeSettings,
             MemorySettings agenticMemorySettings,
             SupervisorContextRenderer agenticSupervisorContextRenderer,
-            ContextBudget agenticContextBudget,
-            Clock agenticClock) {
+            ContextBudget agenticContextBudget) {
         List<String> skillLocations = new ArrayList<>();
         skillLocations.add(env.getProperty("agentic.skills.location", "classpath:/skills/"));
         Path directory = overrideDirectory(env);
@@ -292,8 +299,8 @@ public class AgenticFrameworkConfiguration {
                 agenticModelRegistry,
                 agenticToolCatalog,
                 agenticSupervisorContextRenderer,
-                agenticTokenCountEstimator,
-                agenticClock,
+                agenticRuntime.tokenCountEstimator(),
+                agenticRuntime.clock(),
                 new AgenticSystemFactory.Settings(agenticLimits, agenticToolSettings, agenticEnvelopeSettings,
                         agenticMemorySettings, agenticContextBudget.maxTokens()));
         return new AgenticSystemHolder(factory);
@@ -301,26 +308,25 @@ public class AgenticFrameworkConfiguration {
 
     /**
      * Hot reload: watches {@code agentic.definitions.directory} when it is set and {@code agentic.reload.enabled} is
-     * not {@code false}. Otherwise a no-op holder bean, so hosts can always inject it.
+     * not {@code false}; otherwise {@link HotReload#off()}, so hosts can always inject it.
      */
     @Bean(destroyMethod = "close")
-    public AutoCloseable agenticDefinitionWatcher(Environment env, AgenticSystemHolder agenticSystemHolder)
-            throws IOException {
+    public HotReload agenticHotReload(Environment env, AgenticSystemHolder agenticSystemHolder) throws IOException {
         Path directory = overrideDirectory(env);
         boolean enabled = env.getProperty("agentic.reload.enabled", Boolean.class, true);
         if (directory == null || !enabled) {
             if (directory != null) {
                 LOG.info("Hot reload is off (agentic.reload.enabled=false); changes in {} need a restart", directory);
             }
-            return () -> {};
+            return HotReload.off();
         }
         if (!Files.isDirectory(directory)) {
             LOG.warn("agentic.definitions.directory {} does not exist: nothing to watch", directory);
-            return () -> {};
+            return HotReload.off();
         }
         Duration debounce = ModelProfiles.duration(env.getProperty("agentic.reload.debounce", "500ms"),
                 "agentic.reload.debounce");
-        return new DefinitionWatcher(directory, debounce, agenticSystemHolder::reload);
+        return HotReload.watching(new DefinitionWatcher(directory, debounce, agenticSystemHolder::reload));
     }
 
     @Bean(destroyMethod = "close")
@@ -330,9 +336,24 @@ public class AgenticFrameworkConfiguration {
             ConversationTranscript agenticConversationTranscript,
             ContextBudget agenticContextBudget,
             ConversationSummarizer agenticConversationSummarizer,
-            Clock agenticClock) {
+            MemorySettings agenticMemorySettings,
+            AgenticRuntime agenticRuntime,
+            ListableBeanFactory beanFactory) {
         return new AgenticAssistant(agenticSystemHolder, agenticLimits, agenticConversationTranscript,
-                agenticContextBudget, agenticConversationSummarizer, agenticClock);
+                agenticContextBudget, agenticConversationSummarizer, agenticRuntime.clock(),
+                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory));
+    }
+
+    /**
+     * The host's {@link TaskDecorator} for the framework's threads: the bean named {@value #TASK_DECORATOR}, if any.
+     * Looked up by name so a host's other decorators (e.g. for {@code @Async}) are never picked up by accident.
+     */
+    static TaskDecorator taskDecorator(ListableBeanFactory beanFactory) {
+        if (!beanFactory.containsBean(TASK_DECORATOR)) {
+            return null;
+        }
+        LOG.info("Framework tasks run through the host's TaskDecorator '{}'", TASK_DECORATOR);
+        return beanFactory.getBean(TASK_DECORATOR, TaskDecorator.class);
     }
 
     /** Spring beans first, then ServiceLoader entries whose class is not already registered as a bean. */

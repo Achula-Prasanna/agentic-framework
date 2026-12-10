@@ -79,8 +79,9 @@ Recorded in `ARCHITECTURE.md` §4/§6; the main ones:
 ## Known limitations
 
 - Mock data only; `UserContext` is not used for visibility by the mock (Phase 3 must).
-- Transcript and summaries are in memory (Phase 4 persists them). AgenticScopes and planner memories are never
-  evicted.
+- Transcript and summaries are in memory (Phase 4 persists them); a released conversation (ended or idle past
+  `agentic.memory.idle-timeout`) is forgotten.
+- The chat thread pool is not bounded; concurrency is limited only by the host's callers.
 - Recall search is lexical (Phase 7: embeddings behind the same tools).
 - The fit check is deliberately pessimistic (`maxToolCalls` × result cap); small local context windows need lower
   limits. The summarizer call is not part of the check.

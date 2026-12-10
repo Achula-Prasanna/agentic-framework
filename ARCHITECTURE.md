@@ -96,6 +96,8 @@ Considered but not used:
 | `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
 | `FileSystemDefinitionSource`, `CompositeDefinitionSource`, `PromptFragments` | Our definition format, so our sources; one prompt lookup chain shared by all sources (disk → classpath → framework defaults). |
 | `AgenticSystemFactory`, `AgenticSystemHolder`, `DefinitionWatcher` | LangChain4j's supervisor has fixed sub-agents (limitation 4); a new graph is built and swapped atomically. `WatchService` + debounce is plain JDK. |
+| `AgenticRuntime`, `HotReload` (bean types) | A library must not publish beans of JDK/LangChain4j types (`Clock`, `TokenCountEstimator`, `AutoCloseable`): a host injecting such a type would fail with two candidates. |
+| Idle-conversation sweeper, `endConversation`, `ConversationTranscript.release` | LangChain4j offers `evictAgenticScope` / `evictChatMemory` but no policy for when; ours ties them to the conversation lifecycle. |
 | `ContextBudget` | No context-assembly budgeting in LangChain4j (`TokenWindowChatMemory` evicts whole messages of one memory; our context is one rendered system-prompt section). |
 | `BudgetCheck` | No startup check that an agent's prompt, tools and loop fit a model's window. |
 | `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
@@ -140,7 +142,8 @@ Considered but not used:
    through `@V("supervisorContext")` (§8.9).*
 6. **Scopes and memories are never evicted** in Phase 1. One AgenticScope and one chat memory are kept per
    conversation id for the life of the process. `ConversationalSupervisor.evictAgenticScope(id)` exists for a
-   later session-end hook.
+   later session-end hook. *Resolved: `AgenticAssistant.endConversation(id)` and `agentic.memory.idle-timeout`
+   release the scope, planner memory and transcript (§13).*
 7. **Scope state carries over between turns** in the same conversation (for example the previous `task`). The
    supervisor always passes a fresh `task`, so this is harmless today. *Resolved in Phase 2 step 6: a `beforeCall` hook
    clears `task` and every definition's `outputKey` (§8.9).*
@@ -564,4 +567,23 @@ the record), not `missing_info`.
   transcript, summary and entity register are framework beans and carry over (tested).
 - **Spring beans.** `AgenticSystemHolder` replaces the former `AgenticSystem` and `SkillLibrary` beans (use
   `holder.current()`, `system.skills()`).
+
+## 13. Running inside a host application
+
+Three rules for any host that embeds the framework (verified by `FrameworkHostingTest`):
+
+- **Thread context.** Chats and summaries run on the framework's own daemon threads, so thread-bound state of the
+  caller (security context, logging MDC, tenant, locale) is not there by default. A host registers a Spring
+  `TaskDecorator` bean named `agenticTaskDecorator`; every framework task is decorated on the caller's thread and run
+  on the worker, exactly as Spring's `@Async` does. Agents, tools and LangChain4j run on that worker thread, so they
+  see the caller's context. Looked up by name, so a host's other decorators are never picked up by accident.
+- **Bean types.** Every framework bean has a framework type. The clock and token counter are one `AgenticRuntime`
+  bean (replace it to use a fixed clock or a model-specific tokenizer); the watcher is a `HotReload` bean. A host's
+  own `Clock`, `TokenCountEstimator` or `AutoCloseable` beans keep resolving by type.
+- **Memory over time.** `AgenticAssistant.endConversation(id)` releases a conversation (scope and planner memory in
+  the current graph, recorder state, pending summary, transcript via `ConversationTranscript.release`). Idle ones are
+  released after `agentic.memory.idle-timeout` (default 2h; `0` = only on `endConversation`) by a sweeper that skips
+  conversations with a turn in progress. With the in-memory transcript a released conversation is forgotten; a
+  persistent store (Phase 4) keeps the data and only drops caches. A thread that waited on a lock removed by eviction
+  retries with the conversation's new lock, so two turns of one conversation never run at once.
 

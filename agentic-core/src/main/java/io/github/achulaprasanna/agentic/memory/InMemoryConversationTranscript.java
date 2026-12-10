@@ -6,7 +6,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** Phase 2 transcript: per-conversation lists in memory. Lost on restart. */
+/**
+ * Transcript and summaries in memory. Lost on restart; a released conversation (ended, or idle past
+ * {@code agentic.memory.idle-timeout}) is forgotten.
+ */
 public class InMemoryConversationTranscript implements ConversationTranscript {
 
     private final Map<String, List<Turn>> turns = new ConcurrentHashMap<>();
@@ -38,6 +41,12 @@ public class InMemoryConversationTranscript implements ConversationTranscript {
     @Override
     public Optional<ConversationSummary> summary(String conversationId) {
         return Optional.ofNullable(summaries.get(conversationId));
+    }
+
+    @Override
+    public void release(String conversationId) {
+        turns.remove(conversationId);
+        summaries.remove(conversationId);
     }
 
     @Override

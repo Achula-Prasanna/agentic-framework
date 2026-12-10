@@ -79,6 +79,15 @@ reply.specialistResults();  // each specialist's envelope (status, entities, evi
 reply.graphVersion();       // which loaded agent graph answered
 ```
 
+In a host application:
+
+- **Thread context**: the framework runs chats on its own threads. To carry request-bound state (security
+  context, MDC, tenant) to agents and tools, register a Spring `TaskDecorator` bean named `agenticTaskDecorator`.
+- **Ending conversations**: call `assistant.endConversation(conversationId)` when you know it is over (e.g. on
+  session end); idle ones are released after `agentic.memory.idle-timeout`.
+- **Bean types**: the framework publishes only framework-typed beans; replace `agenticRuntime` to change its clock
+  or token counter.
+
 For the ABC tools add `@Import(AbcToolsConfiguration.class)` (module `agentic-abc`). The `RequestContext` is
 written to the turn's LangChain4j `AgenticScope` under the key `requestContext`, where tools and custom agents
 read it (`RequestContext.from(scope)`). It reaches the supervisor's prompt through the `user` and `page` context
@@ -102,6 +111,7 @@ it exists:
 | `agentic.memory.summary-max-tokens` | `400` (size the rolling summary is asked to keep) |
 | `agentic.memory.summary-model` | `default` (model profile that writes the summary) |
 | `agentic.memory.planner-max-tokens` | `2000` (supervisor's planning memory, a token window) |
+| `agentic.memory.idle-timeout` | `2h` (release a conversation after this long without a turn; `0` = only on `endConversation`) |
 | `agentic.skills.location` | `classpath:/skills/` |
 | `agentic.tools.max-result-tokens` | `2000` |
 | `agentic.tools.max-calls` | `5` (per specialist call; `limits.maxToolCalls` per agent) |

@@ -18,4 +18,10 @@ public interface ConversationTranscript {
     Optional<ConversationSummary> summary(String conversationId);
 
     void saveSummary(String conversationId, ConversationSummary summary);
+
+    /**
+     * The conversation has ended or been idle too long: free what this store keeps in memory for it. An in-memory
+     * store forgets the conversation; a persistent store keeps the data and only drops caches. Default: nothing.
+     */
+    default void release(String conversationId) {}
 }
