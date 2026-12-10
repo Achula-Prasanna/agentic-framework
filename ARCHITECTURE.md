@@ -82,7 +82,7 @@ Considered but not used:
 | `ConversationalSupervisor` (one small interface) | The built-in `SupervisorAgent` interface has no `@MemoryId`, so every call would get a new, ephemeral scope and no memory. |
 | `CustomAgent` (one method) | A Spring-friendly contract for the bean. It's adapted to LangChain4j's `nonAiAgentBuilder`, so no custom agent runtime is involved. |
 | `InvocationRecorder` | Thin `AgentListener` keyed by memory id. `AgentMonitor` exists but is aimed at HTML reports and whole executions; a per-turn list was simpler. |
-| `AgenticAssistant` timeout | LangChain4j has no wall-clock limit for a whole supervisor run, only per-HTTP-request model timeouts. |
+| `TurnExecutor`, `TurnHandle`, `TurnListener`, `TurnStats`, `ExecutionSettings` (package `execution`) | LangChain4j runs an agentic system synchronously on the calling thread: no wall-clock limit for a whole run, no concurrency limits, no cancellation, no run-level events (§14). |
 | `AgenticFrameworkConfiguration`, `@EnableAgenticFramework` | No plain-Spring integration (only Boot starters, which are excluded). |
 | `ToolSource`, `BeanToolSource` | LangChain4j scans tools only from objects handed to `AiServices.tools(...)`; there is no Spring bean scan and no common interface for "a supplier of specs + executors" that MCP could implement later. |
 | `ToolCatalog`, `ToolMetadata` | LangChain4j has no domain-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
@@ -156,7 +156,9 @@ Considered but not used:
 10. **The LLM sees agent ids with a suffix** such as `project-specialist$0`, which LangChain4j assigns. It
     resolves either form (`findAgentByName` falls back to the plain name), and the listener reports plain names.
 11. **Timeout.** On timeout the call is cancelled (thread interrupted), but an in-flight HTTP request may finish
-    in the background. The per-request limit is the profile's `timeout`.
+    in the background. The per-request limit is the profile's `timeout`. *Resolved in Phase 3a: with LangChain4j's
+    JDK HTTP client an interrupted model call ends at once and the JDK closes the connection
+    (`InterruptedModelCallTest`, on a JDK 21 runtime; §14).*
 
 ## 7. Dependency notes
 
@@ -599,4 +601,35 @@ Three rules for any host that embeds the framework (verified by `FrameworkHostin
   conversations with a turn in progress. With the in-memory transcript a released conversation is forgotten; a
   persistent store (Phase 4) keeps the data and only drops caches. A thread that waited on a lock removed by eviction
   retries with the conversation's new lock, so two turns of one conversation never run at once.
+
+## 14. Turn execution (Phase 3a)
+
+A turn can take a minute; inside a servlet container it must not hold the caller's thread, one user or a burst must
+not exhaust the server, and abandoned work must stop. LangChain4j runs a supervisor synchronously on the calling
+thread with no limits or cancellation, so `TurnExecutor` provides them around it.
+
+- **Bounded and rejecting.** Turns run on a fixed pool of `agentic.execution.max-concurrent-turns` (32) threads.
+  Admission, in this order: the conversation has no turn running (`CONVERSATION_BUSY`), the server is under its limit
+  (`SERVER_BUSY`), the user is under `max-concurrent-turns-per-user` (3, `USER_BUSY`). Over a limit
+  `TurnRejectedException` is thrown at once on the caller's thread; nothing is queued. Summaries run on their own pool
+  (`max-concurrent-summaries`, 2) and never take a turn's slot.
+- **One turn per conversation.** A second message while a turn runs is rejected, not queued (decided 2026-12-10).
+  Idle eviction and `endConversation` reserve the conversation first; `endConversation` cancels a running turn.
+- **API.** `AgenticAssistant.submit(context, message, listener)` returns a `TurnHandle` at once (`result()`,
+  `state()`, `cancel()`); `chat(...)` waits on it. The whole turn (summary wait, context rendering, supervisor,
+  transcript) runs on the worker.
+- **Cancel and timeout.** `cancel()` or `agentic.limits.timeout` interrupts the worker and completes the result with
+  `TurnCancelledException` (`CANCELLED` / `TIMED_OUT`). A turn records its answer only after `commit()` succeeds, so a
+  turn is either recorded and completed or ends leaving nothing in the conversation; a cancel during recording has no
+  effect. The slot and the conversation are freed when the worker exits. An interrupted model call ends at once and
+  its HTTP connection is closed (verified with LangChain4j's JDK client on JDK 21).
+- **Events.** `TurnListener`: `started`, `progress` (a sub-agent or a tool started, from LangChain4j's
+  `AgentListener.beforeAgentInvocation` / `beforeAgentToolExecution`, matched to the turn by conversation id),
+  then exactly one of `finished`, `failed`, `cancelled`, each before the result completes. Phase 3b maps them to SSE.
+- **Counters.** `AgenticAssistant.turnStats()`: running (total and per user), rejected by reason, cancelled, timed
+  out, completed, failed.
+- **Threads.** Platform threads (the build targets Java 17; virtual threads need 21). The host's
+  `agenticTaskDecorator` wraps every turn and summary task.
+- Tested in `TurnExecutionTest` (limits, busy conversation, cancel, timeout, events, `endConversation`, 25 concurrent
+  turns against a limit of 10: 10 run, 15 rejected at once, never more than 10 at a time) and `TurnExecutorTest`.
 

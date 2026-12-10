@@ -1,8 +1,15 @@
 package io.github.achulaprasanna.agentic;
 
+import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.context.ConversationContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
-import io.github.achulaprasanna.agentic.context.ContextBudget;
+import io.github.achulaprasanna.agentic.execution.ExecutionSettings;
+import io.github.achulaprasanna.agentic.execution.TurnExecutor;
+import io.github.achulaprasanna.agentic.execution.TurnHandle;
+import io.github.achulaprasanna.agentic.execution.TurnListener;
+import io.github.achulaprasanna.agentic.execution.TurnCancelledException;
+import io.github.achulaprasanna.agentic.execution.TurnRejectedException;
+import io.github.achulaprasanna.agentic.execution.TurnStats;
 import io.github.achulaprasanna.agentic.memory.ConversationSummarizer;
 import io.github.achulaprasanna.agentic.memory.ConversationSummary;
 import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
@@ -20,18 +27,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskDecorator;
@@ -39,13 +42,17 @@ import org.springframework.core.task.TaskDecorator;
 /**
  * Facade of the framework. For each user message it renders the supervisor context (the supervisor definition as a
  * template, filled by the context contributors from the transcript, summary and entity register, trimmed to the
- * context budget), sends the message
- * to the LangChain4j supervisor, records the answered turn, and folds turns that leave the verbatim window into the
- * rolling summary in the background. Java enforces the wall-clock timeout; LangChain4j enforces the iteration limit.
+ * context budget), sends the message to the LangChain4j supervisor, records the answered turn, and folds turns that
+ * leave the verbatim window into the rolling summary in the background.
  *
- * <p>Work runs on the framework's own threads. A host that keeps request-bound state in thread locals (security
- * context, logging MDC, tenant) provides a Spring {@link TaskDecorator}: it is applied to every task, on the caller's
- * thread, exactly like Spring's {@code @Async} does.
+ * <p>Turns run on the framework's bounded {@link TurnExecutor}, never on the caller's thread: {@link #submit} returns
+ * at once with a {@link TurnHandle} (result, state, cancel); {@link #chat} waits for it. One turn at a time per
+ * conversation, and per-server and per-user limits: over any of them a turn is rejected at once with a
+ * {@link TurnRejectedException}. {@code agentic.limits.timeout} cancels a turn that runs too long. A cancelled or
+ * timed-out turn leaves nothing in the conversation.
+ *
+ * <p>A host that keeps request-bound state in thread locals (security context, logging MDC, tenant) provides a Spring
+ * {@link TaskDecorator}: it is applied to every task, on the caller's thread, exactly like Spring's {@code @Async}.
  *
  * <p>Conversations are released from memory by {@link #endConversation} or after {@code agentic.memory.idle-timeout}
  * without a turn.
@@ -53,7 +60,6 @@ import org.springframework.core.task.TaskDecorator;
 public class AgenticAssistant implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgenticAssistant.class);
-    private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
     private final AgenticSystemHolder systems;
     private final AgenticLimits limits;
@@ -61,20 +67,12 @@ public class AgenticAssistant implements AutoCloseable {
     private final ContextBudget contextBudget;
     private final ConversationSummarizer summarizer;
     private final Clock clock;
-    private final TaskDecorator taskDecorator;
     private final Duration idleTimeout;
-    /** Java 17 compatible (no virtual threads): daemon platform threads for chat calls and summaries. */
-    private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
-        Thread t = new Thread(runnable, "agentic-chat-" + THREAD_COUNTER.incrementAndGet());
-        t.setDaemon(true);
-        return t;
-    });
+    private final TurnExecutor executor;
     /** Releases idle conversations; {@code null} when the idle timeout is 0. */
     private final ScheduledExecutorService sweeper;
     /** When each conversation last had a turn, for idle eviction. */
     private final Map<String, Instant> lastActivity = new ConcurrentHashMap<>();
-    /** One turn at a time per conversation: the scope, memory and recorder are per conversation id. */
-    private final Map<String, ReentrantLock> conversationLocks = new ConcurrentHashMap<>();
     /** A summary still being written; the conversation's next turn waits for it. */
     private final Map<String, Future<?>> pendingSummaries = new ConcurrentHashMap<>();
 
@@ -86,7 +84,8 @@ public class AgenticAssistant implements AutoCloseable {
             ConversationSummarizer summarizer,
             Clock clock,
             Duration idleTimeout,
-            TaskDecorator taskDecorator) {
+            TaskDecorator taskDecorator,
+            ExecutionSettings execution) {
         this.systems = systems;
         this.limits = limits;
         this.transcript = transcript;
@@ -94,7 +93,7 @@ public class AgenticAssistant implements AutoCloseable {
         this.summarizer = summarizer;
         this.clock = clock;
         this.idleTimeout = idleTimeout;
-        this.taskDecorator = taskDecorator == null ? runnable -> runnable : taskDecorator;
+        this.executor = new TurnExecutor(execution, taskDecorator, clock);
         if (idleTimeout.isZero()) {
             this.sweeper = null;
         } else {
@@ -123,55 +122,105 @@ public class AgenticAssistant implements AutoCloseable {
     }
 
     /**
-     * Runs one chat turn.
+     * Starts a turn and returns at once; the caller's thread is never used for the turn.
      *
      * @param context     who is asking, in which conversation, from which page
      * @param userMessage the user's message, passed to the supervisor unchanged
+     * @param listener    follows the turn (started, progress, finished/failed/cancelled); {@code null} for none
+     * @throws TurnRejectedException at once, if the conversation already has a turn running or a limit is reached
      */
-    public AssistantReply chat(RequestContext context, String userMessage) {
+    public TurnHandle submit(RequestContext context, String userMessage, TurnListener listener) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(userMessage, "userMessage");
         String conversationId = context.conversationId();
-        ReentrantLock lock = lockConversation(conversationId);
-        try {
-            lastActivity.put(conversationId, clock.instant());
-            awaitPendingSummary(conversationId);
-            // one graph for the whole turn: a hot reload during the call doesn't affect it
-            AgenticSystem system = systems.current();
-            List<Turn> turns = transcript.turns(conversationId);
-            String supervisorContext = contextBudget.render(
-                    system.definition().systemPrompt(), conversationContext(context, turns));
-            system.recorder().reset(conversationId);
-            Future<String> call = submit(() -> {
-                CurrentAgent.reset();
-                try {
-                    return system.supervisor().chat(conversationId, userMessage, context, supervisorContext);
-                } finally {
-                    CurrentAgent.reset();
-                }
-            });
-            AssistantReply reply = await(call, conversationId, system);
-            transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
-                    reply.answer(), reply.invokedAgents(), reply.specialistResults()));
-            scheduleSummary(conversationId, system.summaryPrompt());
-            lastActivity.put(conversationId, clock.instant());
-            return reply;
-        } finally {
-            lock.unlock();
-        }
+        return executor.start(conversationId, context.user().userId(), limits.timeout(), listener,
+                turn -> runTurn(turn, context, userMessage));
     }
 
     /**
-     * Ends a conversation: frees its transcript (in-memory store), summary, LangChain4j scope and planner memory. Call
-     * it when the host knows the conversation is over (e.g. the user's session ended). Waits for a turn in progress.
-     * A later message with the same id starts a new conversation.
+     * Runs one turn and waits for its answer.
+     *
+     * @throws TurnRejectedException  if the conversation already has a turn running or a limit is reached
+     * @throws TurnCancelledException if the turn timed out (or was cancelled through its handle)
+     */
+    public AssistantReply chat(RequestContext context, String userMessage) {
+        TurnHandle turn = submit(context, userMessage, null);
+        try {
+            return turn.result().get();
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new AgenticException("agent invocation failed", cause);
+        } catch (CancellationException e) {
+            throw new TurnCancelledException(TurnCancelledException.Reason.CANCELLED, "the turn was cancelled");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            turn.cancel();
+            throw new AgenticException("interrupted while waiting for the answer", e);
+        }
+    }
+
+    /** The turn body, on a worker thread. */
+    private AssistantReply runTurn(TurnHandle turn, RequestContext context, String userMessage) {
+        String conversationId = context.conversationId();
+        lastActivity.put(conversationId, clock.instant());
+        awaitPendingSummary(conversationId);
+        // one graph for the whole turn: a hot reload during the call doesn't affect it
+        AgenticSystem system = systems.current();
+        system.recorder().progressSink((memoryId, event) -> executor.progress(String.valueOf(memoryId), event));
+        List<Turn> turns = transcript.turns(conversationId);
+        String supervisorContext = contextBudget.render(
+                system.definition().systemPrompt(), conversationContext(context, turns));
+        system.recorder().reset(conversationId);
+        CurrentAgent.reset();
+        String answer;
+        try {
+            answer = system.supervisor().chat(conversationId, userMessage, context, supervisorContext);
+        } catch (RuntimeException e) {
+            system.recorder().reset(conversationId);
+            throw e;
+        } finally {
+            CurrentAgent.reset();
+        }
+        List<SpecialistResult> results = system.recorder().drainResults(conversationId);
+        AssistantReply reply = new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId),
+                results, system.version());
+        if (!turn.commit()) {
+            // cancelled or timed out while the supervisor was answering: record nothing
+            throw new TurnCancelledException(TurnCancelledException.Reason.CANCELLED, "cancelled");
+        }
+        transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
+                reply.answer(), reply.invokedAgents(), reply.specialistResults()));
+        scheduleSummary(conversationId, system.summaryPrompt());
+        lastActivity.put(conversationId, clock.instant());
+        return reply;
+    }
+
+    /**
+     * Ends a conversation: cancels a turn still running in it, then frees its transcript (in-memory store), summary,
+     * LangChain4j scope and planner memory. Call it when the host knows the conversation is over (e.g. the user's
+     * session ended). A later message with the same id starts a new conversation.
      */
     public void endConversation(String conversationId) {
-        ReentrantLock lock = lockConversation(conversationId);
+        while (!executor.reserve(conversationId)) {
+            executor.activeTurn(conversationId).ifPresent(turn -> {
+                turn.cancel();
+                try {
+                    executor.exited(turn).get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AgenticException("interrupted while ending conversation " + conversationId, e);
+                } catch (ExecutionException | TimeoutException e) {
+                    LOG.warn("Conversation {}: the cancelled turn did not stop in time", conversationId);
+                }
+            });
+        }
         try {
-            release(conversationId, lock);
+            release(conversationId);
         } finally {
-            lock.unlock();
+            executor.unreserve(conversationId);
         }
     }
 
@@ -180,33 +229,40 @@ public class AgenticAssistant implements AutoCloseable {
         return lastActivity.size();
     }
 
-    /** Releases conversations idle longer than the timeout; skips any with a turn in progress. */
+    /** Running turns, rejections, cancellations and timeouts, e.g. for a health endpoint. */
+    public TurnStats turnStats() {
+        return executor.stats();
+    }
+
+    /** The turn running in a conversation, if any. */
+    public Optional<TurnHandle> activeTurn(String conversationId) {
+        return executor.activeTurn(conversationId);
+    }
+
+    /** Releases conversations idle longer than the timeout; skips any with a turn running. */
     void releaseIdleConversations() {
         Instant cutoff = clock.instant().minus(idleTimeout);
         for (Map.Entry<String, Instant> e : lastActivity.entrySet()) {
-            if (!e.getValue().isBefore(cutoff)) {
-                continue;
-            }
-            ReentrantLock lock = conversationLocks.get(e.getKey());
-            if (lock == null || !lock.tryLock()) {
+            String conversationId = e.getKey();
+            if (!e.getValue().isBefore(cutoff) || !executor.reserve(conversationId)) {
                 continue;
             }
             try {
-                Instant last = lastActivity.get(e.getKey());
+                Instant last = lastActivity.get(conversationId);
                 if (last != null && last.isBefore(cutoff)) {
-                    LOG.debug("Conversation {} idle since {}: released", e.getKey(), last);
-                    release(e.getKey(), lock);
+                    LOG.debug("Conversation {} idle since {}: released", conversationId, last);
+                    release(conversationId);
                 }
             } catch (RuntimeException ex) {
-                LOG.warn("Releasing idle conversation {} failed", e.getKey(), ex);
+                LOG.warn("Releasing idle conversation {} failed", conversationId, ex);
             } finally {
-                lock.unlock();
+                executor.unreserve(conversationId);
             }
         }
     }
 
-    /** Frees everything held for the conversation. Called with its lock held. */
-    private void release(String conversationId, ReentrantLock lock) {
+    /** Frees everything held for the conversation. Called while it is reserved (no turn can start). */
+    private void release(String conversationId) {
         Future<?> pending = pendingSummaries.remove(conversationId);
         if (pending != null) {
             pending.cancel(true);
@@ -217,29 +273,6 @@ public class AgenticAssistant implements AutoCloseable {
         system.recorder().reset(conversationId);
         transcript.release(conversationId);
         lastActivity.remove(conversationId);
-        conversationLocks.remove(conversationId, lock);
-    }
-
-    /**
-     * Locks the conversation for one turn. A lock released (and removed) by eviction while this thread waited for it
-     * is not used: the thread retries with the conversation's current lock.
-     */
-    private ReentrantLock lockConversation(String conversationId) {
-        while (true) {
-            ReentrantLock lock = conversationLocks.computeIfAbsent(conversationId, k -> new ReentrantLock());
-            lock.lock();
-            if (conversationLocks.get(conversationId) == lock) {
-                return lock;
-            }
-            lock.unlock();
-        }
-    }
-
-    /** Runs a task on the framework's threads, through the host's {@link TaskDecorator} (applied on this thread). */
-    private <T> Future<T> submit(Callable<T> task) {
-        FutureTask<T> future = new FutureTask<>(task);
-        executor.execute(taskDecorator.decorate(future));
-        return future;
     }
 
     /** The data the context blocks are rendered from: the turns after the summary are the verbatim ones. */
@@ -256,48 +289,22 @@ public class AgenticAssistant implements AutoCloseable {
                 turns.size());
     }
 
-    private AssistantReply await(Future<String> call, String conversationId, AgenticSystem system) {
-        try {
-            String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
-            List<SpecialistResult> results = system.recorder().drainResults(conversationId);
-            return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId), results,
-                    system.version());
-        } catch (TimeoutException e) {
-            call.cancel(true);
-            system.recorder().reset(conversationId);
-            throw new AgenticException("no answer within " + limits.timeout() + " (conversation "
-                    + conversationId + ")", e);
-        } catch (ExecutionException e) {
-            system.recorder().reset(conversationId);
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new AgenticException("agent invocation failed", cause);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            call.cancel(true);
-            throw new AgenticException("interrupted", e);
-        }
-    }
-
     /** After the answer: fold turns that left the verbatim window into the summary, off the user's path. */
     private void scheduleSummary(String conversationId, String summaryPrompt) {
         if (summarizer.due(transcript.turns(conversationId), transcript.summary(conversationId)).isEmpty()) {
             return;
         }
-        pendingSummaries.put(conversationId, submit(() -> {
+        pendingSummaries.put(conversationId, executor.submitSummary(() -> {
             try {
                 summarizer.update(conversationId, transcript, summaryPrompt);
             } catch (RuntimeException e) {
                 // the turns stay in the verbatim window; the next turn tries again
                 LOG.warn("Conversation {}: summary update failed", conversationId, e);
             }
-            return null;
         }));
     }
 
-    /** Waits (up to the chat timeout) for this conversation's summary update, so the next context includes it. */
+    /** Waits (up to the turn timeout) for this conversation's summary update, so the next context includes it. */
     private void awaitPendingSummary(String conversationId) {
         Future<?> pending = pendingSummaries.remove(conversationId);
         if (pending == null) {
@@ -308,8 +315,8 @@ public class AgenticAssistant implements AutoCloseable {
         } catch (TimeoutException e) {
             LOG.warn("Conversation {}: summary update still running; this turn uses the previous summary",
                     conversationId);
-        } catch (ExecutionException e) {
-            LOG.warn("Conversation {}: summary update failed", conversationId, e.getCause());
+        } catch (ExecutionException | CancellationException e) {
+            LOG.warn("Conversation {}: summary update failed", conversationId, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new AgenticException("interrupted", e);
@@ -330,6 +337,6 @@ public class AgenticAssistant implements AutoCloseable {
         if (sweeper != null) {
             sweeper.shutdownNow();
         }
-        executor.shutdownNow();
+        executor.close();
     }
 }

@@ -17,6 +17,7 @@ import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.context.BuiltInContextContributors;
+import io.github.achulaprasanna.agentic.execution.ExecutionSettings;
 import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.context.ContextContributor;
 import io.github.achulaprasanna.agentic.context.SupervisorContextRenderer;
@@ -66,7 +67,10 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.prompts.location     = classpath:/prompts/
  * agentic.models.location      = classpath:/models.yaml
  * agentic.limits.max-iterations = 6
- * agentic.limits.timeout        = 120s
+ * agentic.limits.timeout        = 120s     (per turn; a longer turn is cancelled)
+ * agentic.execution.max-concurrent-turns          = 32
+ * agentic.execution.max-concurrent-turns-per-user = 3
+ * agentic.execution.max-concurrent-summaries      = 2
  * agentic.context.max-tokens    = 3000
  * agentic.memory.recent-turns   = 6
  * agentic.memory.summary-max-tokens = 400
@@ -352,10 +356,23 @@ public class AgenticFrameworkConfiguration {
             ConversationSummarizer agenticConversationSummarizer,
             MemorySettings agenticMemorySettings,
             AgenticRuntime agenticRuntime,
+            ExecutionSettings agenticExecutionSettings,
             ListableBeanFactory beanFactory) {
         return new AgenticAssistant(agenticSystemHolder, agenticLimits, agenticConversationTranscript,
                 agenticContextBudget, agenticConversationSummarizer, agenticRuntime.clock(),
-                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory));
+                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory), agenticExecutionSettings);
+    }
+
+    /** Limits on concurrent turns (rejected at once when reached) and background summaries. */
+    @Bean
+    public ExecutionSettings agenticExecutionSettings(Environment env) {
+        ExecutionSettings d = ExecutionSettings.DEFAULTS;
+        return new ExecutionSettings(
+                env.getProperty("agentic.execution.max-concurrent-turns", Integer.class, d.maxConcurrentTurns()),
+                env.getProperty("agentic.execution.max-concurrent-turns-per-user", Integer.class,
+                        d.maxConcurrentTurnsPerUser()),
+                env.getProperty("agentic.execution.max-concurrent-summaries", Integer.class,
+                        d.maxConcurrentSummaries()));
     }
 
     /**

@@ -77,10 +77,18 @@ reply.answer();             // the supervisor's final answer
 reply.invokedAgents();      // e.g. [resource-specialist]
 reply.specialistResults();  // each specialist's envelope (status, entities, evidence, ...)
 reply.graphVersion();       // which loaded agent graph answered
+
+// or without blocking: the turn runs on the framework's threads
+TurnHandle turn = assistant.submit(request, "Who is overallocated next month?", listener);
+turn.result().thenAccept(r -> ...);   // or turn.cancel() when the user goes away
 ```
 
 In a host application:
 
+- **Limits**: one turn at a time per conversation, and per-server and per-user limits
+  (`agentic.execution.*`). Over a limit, `submit`/`chat` throw `TurnRejectedException` at once with the reason
+  (`CONVERSATION_BUSY`, `SERVER_BUSY`, `USER_BUSY`); nothing is queued. A cancelled or timed-out turn ends with
+  `TurnCancelledException` and leaves nothing in the conversation. `assistant.turnStats()` gives the counters.
 - **Thread context**: the framework runs chats on its own threads. To carry request-bound state (security
   context, MDC, tenant) to agents and tools, register a Spring `TaskDecorator` bean named `agenticTaskDecorator`.
 - **Ending conversations**: call `assistant.endConversation(conversationId)` when you know it is over (e.g. on
@@ -102,7 +110,10 @@ it exists:
 | `agentic.prompts.location` | `classpath:/prompts/` |
 | `agentic.models.location` | `classpath:/models.yaml` |
 | `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
-| `agentic.limits.timeout` | `120s` (per `chat(...)` call) |
+| `agentic.limits.timeout` | `120s` (per turn; a longer turn is cancelled) |
+| `agentic.execution.max-concurrent-turns` | `32` (per server) |
+| `agentic.execution.max-concurrent-turns-per-user` | `3` |
+| `agentic.execution.max-concurrent-summaries` | `2` (background summaries, separate from turns) |
 | `agentic.definitions.directory` | none (folder with `agents/`, `prompts/`, `skills/` overriding the classpath) |
 | `agentic.reload.enabled` | `true` (watch that folder and hot-reload) |
 | `agentic.reload.debounce` | `500ms` |

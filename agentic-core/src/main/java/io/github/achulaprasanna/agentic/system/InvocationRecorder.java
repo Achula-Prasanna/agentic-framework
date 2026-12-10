@@ -4,6 +4,10 @@ import io.github.achulaprasanna.agentic.SpecialistResult;
 import io.github.achulaprasanna.agentic.response.SpecialistResponse;
 import io.github.achulaprasanna.agentic.model.CurrentAgent;
 import dev.langchain4j.agentic.observability.AgentInvocationError;
+import dev.langchain4j.agentic.observability.BeforeAgentToolExecution;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import io.github.achulaprasanna.agentic.execution.TurnEvent;
+import java.util.function.BiConsumer;
 import dev.langchain4j.agentic.observability.AgentResponse;
 import dev.langchain4j.agentic.observability.AgentListener;
 import dev.langchain4j.agentic.observability.AgentRequest;
@@ -22,6 +26,8 @@ public class InvocationRecorder implements AgentListener {
     private final String supervisorName;
     private final Map<Object, List<String>> invoked = new ConcurrentHashMap<>();
     private final Map<Object, List<SpecialistResult>> results = new ConcurrentHashMap<>();
+    /** Receives "agent started" and "tool started" events, by conversation id (the AgenticScope's memory id). */
+    private volatile BiConsumer<Object, TurnEvent> progress = (memoryId, event) -> {};
 
     public InvocationRecorder(String supervisorName) {
         this.supervisorName = supervisorName;
@@ -34,6 +40,9 @@ public class InvocationRecorder implements AgentListener {
             return;
         }
         Object memoryId = request.agenticScope() == null ? null : request.agenticScope().memoryId();
+        if (memoryId != null) {
+            progress.accept(memoryId, new TurnEvent(request.agentName(), null));
+        }
         if (memoryId != null) {
             invoked.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(request.agentName());
         }
@@ -56,6 +65,20 @@ public class InvocationRecorder implements AgentListener {
         if (memoryId != null) {
             results.computeIfAbsent(memoryId, k -> new ArrayList<>()).add(new SpecialistResult(agentName, envelope));
         }
+    }
+
+    @Override
+    public void beforeAgentToolExecution(BeforeAgentToolExecution execution) {
+        AgenticScope scope = execution.agenticScope();
+        if (scope != null && scope.memoryId() != null) {
+            progress.accept(scope.memoryId(), new TurnEvent(execution.agentInstance().name(),
+                    execution.toolExecution().request().name()));
+        }
+    }
+
+    /** Where progress events go (set by {@code AgenticAssistant} before each turn). */
+    public void progressSink(BiConsumer<Object, TurnEvent> sink) {
+        this.progress = sink;
     }
 
     @Override
