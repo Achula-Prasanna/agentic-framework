@@ -68,7 +68,7 @@ already ships in `WEB-INF/lib` are `provided` scope in modules deployed into ABC
 
 ## Phase status
 - [x] Phase 1 — Skeleton (definitions from classpath, supervisor routing, model registry, custom agents)
-- [ ] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
+- [x] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
 - [ ] Phase 3 — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
 - [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory)
 - [ ] Phase 5 — Write actions with human confirmation (pause/resume, audit)
