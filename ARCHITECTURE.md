@@ -94,6 +94,8 @@ Considered but not used:
 | `ContextContributor`, `SupervisorContextRenderer`, `BuiltInContextContributors`, `ConversationContext` | No way to compose a supervisor context from named data blocks; `PromptTemplate` fills variables but has no pluggable contributors. |
 | `SpecialistContext` | The transformer hook exists; reading the user from the scope and the wording file are ours. |
 | `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
+| `FileSystemDefinitionSource`, `CompositeDefinitionSource`, `PromptFragments` | Our definition format, so our sources; one prompt lookup chain shared by all sources (disk → classpath → framework defaults). |
+| `AgenticSystemFactory`, `AgenticSystemHolder`, `DefinitionWatcher` | LangChain4j's supervisor has fixed sub-agents (limitation 4); a new graph is built and swapped atomically. `WatchService` + debounce is plain JDK. |
 | `ContextBudget` | No context-assembly budgeting in LangChain4j (`TokenWindowChatMemory` evicts whole messages of one memory; our context is one rendered system-prompt section). |
 | `BudgetCheck` | No startup check that an agent's prompt, tools and loop fit a model's window. |
 | `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
@@ -131,7 +133,8 @@ Considered but not used:
 4. **Sub-agents are fixed at `build()`.** `SupervisorAgentService` has no way to add or remove sub-agents
    later. Adding an agent at runtime means building a new supervisor. AgenticScopes live in a registry owned by
    each built supervisor, so a rebuild also drops in-memory conversations unless memory and scopes are
-   persisted.
+   persisted. *Phase 2 step 8 rebuilds and swaps the whole graph on reload; conversations survive because the
+   transcript, summary and entity register live outside it (§12). Only planner scratch and scopes restart.*
 5. **The supervisor context is written with `writeStateIfAbsent`.** It's stored once per conversation scope, so
    a changed prompt only applies to new conversations, or after a restart. *Resolved in Phase 2 step 6: passed on every call
    through `@V("supervisorContext")` (§8.9).*
@@ -537,4 +540,28 @@ the record), not `missing_info`.
 - **To the host.** `AssistantReply.specialistResults()` lists each specialist's envelope in order, for the transcript
   and entity register (step 6). The user sees only `answer`.
 - Java never truncates an envelope: an oversized one goes back for condensing.
+
+## 12. Override folder and hot reload (Phase 2 step 8)
+
+- **Sources.** `ClasspathDefinitionSource` (defaults) and, when `agentic.definitions.directory` is set,
+  `FileSystemDefinitionSource` over `<dir>/agents`, combined by `CompositeDefinitionSource` (later source wins by
+  `id`, logged). `PromptFragments` resolves `{{include}}` and the framework prompts in the order `<dir>/prompts` →
+  `agentic.prompts.location` → `META-INF/agentic/prompts/`, for every source. Skills: `agentic.skills.location`,
+  then `<dir>/skills`, later wins by name. Fragment names containing `..` are refused.
+- **Build.** `AgenticSystemFactory.build(n)` does everything startup did: load skills and definitions, validate,
+  check supervisor templates and budgets, build the LangChain4j graph. It also reads `specialist-context` and
+  `conversation-summary` per build, so prompt edits apply on reload. Models, tools and Spring settings are not
+  reloaded (they need a restart).
+- **Swap.** `AgenticSystemHolder` keeps the graph in an `AtomicReference`. `AgenticAssistant.chat` takes one snapshot
+  per turn, so a request in flight finishes on its graph (tested with a blocking custom agent). A failed build logs
+  every problem and keeps the last good graph; an identical build (same fingerprint) is not swapped.
+- **Versions.** Definitions: optional `version:` plus `contentHash` (12 hex of the file's SHA-256). Graph:
+  `<sequence>-<8 hex>` over definitions (hash and resolved prompt), skills (incl. resources) and framework prompts;
+  returned as `AssistantReply.graphVersion`.
+- **Watching.** `DefinitionWatcher` registers the folder tree with the JDK `WatchService` (new sub-folders too) and
+  reloads after `agentic.reload.debounce` of quiet. `agentic.reload.enabled=false` turns it off.
+- **What restarts on a swap:** the planner's scratch memory and AgenticScopes (owned by the old supervisor). The
+  transcript, summary and entity register are framework beans and carry over (tested).
+- **Spring beans.** `AgenticSystemHolder` replaces the former `AgenticSystem` and `SkillLibrary` beans (use
+  `holder.current()`, `system.skills()`).
 

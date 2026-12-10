@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.core.io.support.ResourcePatternResolver;
@@ -18,27 +19,26 @@ import org.springframework.core.io.support.ResourcePatternResolver;
  */
 public class ClasspathDefinitionSource implements DefinitionSource {
 
-    private static final String[] FRAGMENT_SUFFIXES = {"", ".md", ".txt"};
-    /** Default prompt fragments shipped with the framework; a host fragment of the same name wins. */
-    static final String FRAMEWORK_PROMPTS = "META-INF/agentic/prompts/";
 
     private final ResourcePatternResolver resolver;
     private final String agentsLocation;
-    private final String promptsLocation;
+    private final Function<String, Optional<String>> fragments;
 
     public ClasspathDefinitionSource(String agentsLocation, String promptsLocation) {
-        this(new PathMatchingResourcePatternResolver(), agentsLocation, promptsLocation);
+        this(new PathMatchingResourcePatternResolver(), agentsLocation, PromptFragments.classpath(promptsLocation));
     }
 
-    public ClasspathDefinitionSource(ResourcePatternResolver resolver, String agentsLocation, String promptsLocation) {
+    /** @param fragments where {@code {{include: name}}} fragments are looked up (shared with other sources) */
+    public ClasspathDefinitionSource(
+            ResourcePatternResolver resolver, String agentsLocation, Function<String, Optional<String>> fragments) {
         this.resolver = resolver;
         this.agentsLocation = folder(agentsLocation);
-        this.promptsLocation = folder(promptsLocation);
+        this.fragments = fragments;
     }
 
     @Override
     public List<AgentDefinition> load() {
-        DefinitionParser parser = new DefinitionParser(new PromptIncludes(this::loadFragment));
+        DefinitionParser parser = new DefinitionParser(new PromptIncludes(fragments));
         List<AgentDefinition> result = new ArrayList<>();
         for (Resource resource : agentFiles()) {
             String origin = "classpath:/" + agentsLocation + resource.getFilename();
@@ -66,20 +66,7 @@ public class ClasspathDefinitionSource implements DefinitionSource {
 
     @Override
     public Optional<String> promptFragment(String name) {
-        return loadFragment(name);
-    }
-
-    /** The host's prompt fragment, else the framework's default of the same name (e.g. {@code skills-preamble}). */
-    private Optional<String> loadFragment(String name) {
-        for (String folder : List.of(promptsLocation, FRAMEWORK_PROMPTS)) {
-            for (String suffix : FRAGMENT_SUFFIXES) {
-                Resource r = resolver.getResource("classpath:" + folder + name + suffix);
-                if (r.exists() && r.isReadable()) {
-                    return Optional.of(read(r, "classpath:/" + folder + name + suffix));
-                }
-            }
-        }
-        return Optional.empty();
+        return fragments.apply(name);
     }
 
     private static String read(Resource resource, String origin) {

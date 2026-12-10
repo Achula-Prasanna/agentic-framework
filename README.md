@@ -80,6 +80,9 @@ it exists:
 | `agentic.models.location` | `classpath:/models.yaml` |
 | `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
 | `agentic.limits.timeout` | `120s` (per `chat(...)` call) |
+| `agentic.definitions.directory` | none (folder with `agents/`, `prompts/`, `skills/` overriding the classpath) |
+| `agentic.reload.enabled` | `true` (watch that folder and hot-reload) |
+| `agentic.reload.debounce` | `500ms` |
 | `agentic.context.max-tokens` | `3000` (supervisor context; trimmed in a fixed order when over) |
 | `agentic.memory.recent-turns` | `6` (turns the supervisor sees verbatim; older ones are summarized) |
 | `agentic.memory.summary-max-tokens` | `400` (size the rolling summary is asked to keep) |
@@ -108,6 +111,24 @@ Add a block by registering a `ContextContributor` bean. Older details stay reach
 `conversation-history` agent (`conversation_search`, `conversation_get_turns`). Every turn is kept in the
 `ConversationTranscript` (in memory in Phase 2; `AgenticAssistant.transcript()`). Specialists keep no conversation
 memory; they get today's date, time zone and locale from `prompts/specialist-context.md` (framework default).
+
+## Edit agents without a rebuild (override folder + hot reload)
+
+Set `agentic.definitions.directory` to a folder with any of `agents/`, `prompts/` and `skills/`:
+
+- a definition there replaces the classpath one with the same `id` (or adds a new agent);
+- a prompt fragment there replaces the classpath one with the same name, also for classpath agents that include it;
+- a skill folder there replaces the classpath skill with the same name.
+
+With `agentic.reload.enabled=true` (the default when the folder is set) the folder is watched. After
+`agentic.reload.debounce` (500ms) of quiet, everything is reloaded, validated and swapped in atomically:
+
+- requests already running finish on the old graph;
+- a broken edit keeps the last good graph and logs each problem with its file;
+- conversations keep their transcript, summary and entity register (only the planner's scratch memory restarts).
+
+Every reply carries `graphVersion` (`<reload count>-<hash of everything loaded>`); a definition may also declare
+its own `version:`. Set `agentic.reload.enabled=false` to turn reloading off (changes then need a restart).
 
 ## Add an agent (file only, no Java)
 

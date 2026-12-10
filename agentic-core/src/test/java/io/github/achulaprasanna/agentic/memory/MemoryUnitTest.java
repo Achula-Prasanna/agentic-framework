@@ -70,20 +70,20 @@ class MemoryUnitTest {
                 return ChatResponse.builder().aiMessage(AiMessage.from("Apollo (30123) is RED (turn 1).")).build();
             }
         };
-        var summarizer = new ConversationSummarizer(model,
-                "SUM {{summary}} | {{turns}} | max {{maxTokens}}", new MemorySettings(2, 400, 2000),
+        var summarizer = new ConversationSummarizer(model, new MemorySettings(2, 400, 2000),
                 new OpenAiTokenCountEstimator("gpt-4o"));
+        String template = "SUM {{summary}} | {{turns}} | max {{maxTokens}}";
         ConversationTranscript t = transcript("c1",
                 turn(1, "How is Apollo?", "RED", new EntityRef("project", "30123", "Apollo")),
                 turn(2, "and {{x}}?", "b"));
 
         assertThat(summarizer.due(t.turns("c1"), Optional.empty())).isEmpty();
-        summarizer.update("c1", t);
+        summarizer.update("c1", t, template);
         assertThat(requests).isEmpty(); // nothing due: no model call
 
         t.append("c1", turn(3, "q3", "a3"));
         assertThat(summarizer.due(t.turns("c1"), Optional.empty())).extracting(Turn::number).containsExactly(1);
-        summarizer.update("c1", t);
+        summarizer.update("c1", t, template);
 
         String prompt = ((UserMessage) requests.get(0).messages().get(0)).singleText();
         assertThat(prompt).startsWith("SUM (none yet) | Turn 1").contains("User: How is Apollo?")

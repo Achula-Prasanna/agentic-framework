@@ -77,9 +77,37 @@ public class SkillLibrary {
      * on its own with LangChain4j's loader, so an error names the skill folder.
      */
     public static SkillLibrary load(String location, ClassLoader classLoader) {
+        return load(List.of(location), classLoader);
+    }
+
+    /**
+     * Skills from several locations, lowest priority first: a skill in a later location replaces the one of the
+     * same name in an earlier location (e.g. an edited skill on disk over the classpath default).
+     */
+    public static SkillLibrary load(List<String> locations, ClassLoader classLoader) {
+        Map<String, Skill> byName = new LinkedHashMap<>();
+        List<Skill> unnamed = new ArrayList<>();
+        List<String> problems = new ArrayList<>();
+        for (String location : locations) {
+            for (Skill skill : loadFrom(location, classLoader, problems)) {
+                if (skill.name() == null) {
+                    unnamed.add(skill);
+                } else {
+                    byName.put(skill.name(), skill);
+                }
+            }
+        }
+        if (!problems.isEmpty()) {
+            throw new DefinitionException(problems);
+        }
+        List<Skill> all = new ArrayList<>(byName.values());
+        all.addAll(unnamed);
+        return new SkillLibrary(all, String.join(", ", locations));
+    }
+
+    private static List<Skill> loadFrom(String location, ClassLoader classLoader, List<String> problems) {
         String l = location.strip();
         List<Skill> loaded = new ArrayList<>();
-        List<String> problems = new ArrayList<>();
         if (l.startsWith("classpath:") || l.startsWith("classpath*:")) {
             String dir = trimSlashes(l.substring(l.indexOf(':') + 1));
             for (String folder : classpathSkillFolders(dir, classLoader, location)) {
@@ -105,10 +133,7 @@ public class SkillLibrary {
                 }
             }
         }
-        if (!problems.isEmpty()) {
-            throw new DefinitionException(problems);
-        }
-        return new SkillLibrary(loaded, location);
+        return loaded;
     }
 
     private static List<String> classpathSkillFolders(String dir, ClassLoader classLoader, String location) {

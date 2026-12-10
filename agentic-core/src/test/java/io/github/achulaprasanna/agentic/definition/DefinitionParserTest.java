@@ -76,7 +76,9 @@ class DefinitionParserTest {
                 """, "x");
         AgentDefinition json = parser.parse(
                 "a.json", "{\"id\":\"a\",\"type\":\"custom\",\"description\":\"d\",\"handler\":\"bean\"}", "x");
-        assertThat(md).isEqualTo(json);
+        // same definition; only the hash of the file content differs
+        assertThat(md.contentHash()).isNotEqualTo(json.contentHash()).hasSize(12);
+        assertThat(md.withContentHash(null)).isEqualTo(json.withContentHash(null));
     }
 
     @Test

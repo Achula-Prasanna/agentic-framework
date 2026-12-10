@@ -19,6 +19,8 @@ import java.util.Objects;
  * @param maxToolCalls the agent's tool-call budget per call ({@code limits.maxToolCalls}), or {@code null} for the
  *                     configured default
  * @param skills       names of the skills the agent may activate ({@code skills:}); empty for none
+ * @param version      the author's version label ({@code version:}), or {@code null}
+ * @param contentHash  short SHA-256 of the file's content, set by the parser; identifies exactly what was loaded
  */
 public record AgentDefinition(
         String id,
@@ -31,7 +33,9 @@ public record AgentDefinition(
         String origin,
         ToolSelection tools,
         Integer maxToolCalls,
-        List<String> skills) {
+        List<String> skills,
+        String version,
+        String contentHash) {
 
     public AgentDefinition {
         Objects.requireNonNull(type, "type");
@@ -39,6 +43,28 @@ public record AgentDefinition(
         description = description == null ? null : description.strip();
         systemPrompt = systemPrompt == null ? "" : systemPrompt.strip();
         skills = skills == null ? List.of() : List.copyOf(skills);
+    }
+
+    /** A definition without version information. */
+    public AgentDefinition(
+            String id,
+            AgentType type,
+            String description,
+            String model,
+            String outputKey,
+            String handler,
+            String systemPrompt,
+            String origin,
+            ToolSelection tools,
+            Integer maxToolCalls,
+            List<String> skills) {
+        this(id, type, description, model, outputKey, handler, systemPrompt, origin, tools, maxToolCalls, skills,
+                null, null);
+    }
+
+    public AgentDefinition withContentHash(String hash) {
+        return new AgentDefinition(id, type, description, model, outputKey, handler, systemPrompt, origin, tools,
+                maxToolCalls, skills, version, hash);
     }
 
     /** A definition without skills. */

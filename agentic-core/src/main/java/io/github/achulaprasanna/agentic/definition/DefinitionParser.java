@@ -22,10 +22,11 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 public final class DefinitionParser {
 
     static final Set<String> FRONT_MATTER_KEYS =
-            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits", "skills");
+            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits", "skills",
+                    "version");
     static final Set<String> JSON_KEYS = Set.of(
             "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt", "tools",
-            "limits", "skills");
+            "limits", "skills", "version");
     /** Prompt fragment appended to the prompt of an agent with skills, before LangChain4j's list of them. */
     static final String SKILLS_PREAMBLE = "skills-preamble";
     /** Prompt fragment appended to every specialist's prompt: how to write the {@code specialist-response-v1}. */
@@ -48,13 +49,26 @@ public final class DefinitionParser {
      */
     public AgentDefinition parse(String fileName, String content, String origin) {
         String lower = fileName.toLowerCase();
+        AgentDefinition d;
         if (lower.endsWith(".md")) {
-            return parseMarkdown(content, origin);
+            d = parseMarkdown(content, origin);
+        } else if (lower.endsWith(".json")) {
+            d = parseJson(content, origin);
+        } else {
+            throw new DefinitionException(origin + ": unsupported file type (expected .md or .json)");
         }
-        if (lower.endsWith(".json")) {
-            return parseJson(content, origin);
+        return d.withContentHash(hash(content));
+    }
+
+    /** The first 12 hex digits of the SHA-256 of the file's content. */
+    static String hash(String content) {
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest).substring(0, 12);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
-        throw new DefinitionException(origin + ": unsupported file type (expected .md or .json)");
     }
 
     AgentDefinition parseMarkdown(String content, String origin) {
@@ -112,7 +126,22 @@ public final class DefinitionParser {
                 origin,
                 toolSelection(f.get("tools"), origin),
                 maxToolCalls(f.get("limits"), origin),
-                skills);
+                skills,
+                version(f.get("version"), origin),
+                null);
+    }
+
+    private static String version(Object value, String origin) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof String || value instanceof Number) {
+            String v = String.valueOf(value).strip();
+            if (!v.isEmpty()) {
+                return v;
+            }
+        }
+        throw new DefinitionException(origin + ": 'version' must be a non-blank text or number");
     }
 
     private static List<String> skills(Object value, String origin) {

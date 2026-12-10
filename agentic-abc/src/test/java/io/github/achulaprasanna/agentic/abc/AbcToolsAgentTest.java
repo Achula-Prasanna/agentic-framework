@@ -10,6 +10,7 @@ import io.github.achulaprasanna.agentic.support.ScriptedChatModel;
 import io.github.achulaprasanna.agentic.support.ScriptedModelProvider;
 import io.github.achulaprasanna.agentic.support.TestUsers;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
@@ -63,7 +64,7 @@ class AbcToolsAgentTest {
 
     @Test
     void eachSpecialistGetsTheToolsOfItsDomainAndNoToolIsLeftOver() {
-        var binding = ctx.getBean(AgenticSystem.class).toolBinding();
+        var binding = ctx.getBean(AgenticSystemHolder.class).current().toolBinding();
 
         assertThat(binding.toolsByAgent().get("project-agent")).containsExactly(
                 "abc_get_project", "abc_get_project_health", "abc_get_project_tasks", "abc_search_projects");

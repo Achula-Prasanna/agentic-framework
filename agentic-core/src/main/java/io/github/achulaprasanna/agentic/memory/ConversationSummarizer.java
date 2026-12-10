@@ -20,14 +20,11 @@ public class ConversationSummarizer {
     private static final Logger LOG = LoggerFactory.getLogger(ConversationSummarizer.class);
 
     private final ChatModel model;
-    private final PromptTemplate prompt;
     private final MemorySettings settings;
     private final TokenCountEstimator estimator;
 
-    public ConversationSummarizer(ChatModel model, String promptTemplate, MemorySettings settings,
-            TokenCountEstimator estimator) {
+    public ConversationSummarizer(ChatModel model, MemorySettings settings, TokenCountEstimator estimator) {
         this.model = model;
-        this.prompt = PromptTemplate.from(promptTemplate);
         this.settings = settings;
         this.estimator = estimator;
     }
@@ -43,14 +40,18 @@ public class ConversationSummarizer {
         return excess > 0 ? unsummarized.subList(0, excess) : List.of();
     }
 
-    /** Folds {@code due} turns into the summary with one model call, and stores it. Does nothing if none are due. */
-    public void update(String conversationId, ConversationTranscript transcript) {
+    /**
+     * Folds {@code due} turns into the summary with one model call, and stores it. Does nothing if none are due.
+     *
+     * @param promptTemplate the {@code conversation-summary} prompt of the current agent graph
+     */
+    public void update(String conversationId, ConversationTranscript transcript, String promptTemplate) {
         Optional<ConversationSummary> current = transcript.summary(conversationId);
         List<Turn> due = due(transcript.turns(conversationId), current);
         if (due.isEmpty()) {
             return;
         }
-        String request = prompt.apply(Map.of(
+        String request = PromptTemplate.from(promptTemplate).apply(Map.of(
                         "summary", current.map(ConversationSummary::text).orElse("(none yet)"),
                         "turns", TurnFormat.format(due),
                         "maxTokens", settings.summaryMaxTokens()))

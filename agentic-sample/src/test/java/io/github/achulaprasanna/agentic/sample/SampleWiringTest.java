@@ -3,6 +3,7 @@ package io.github.achulaprasanna.agentic.sample;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.model.ObservedChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
@@ -17,7 +18,7 @@ class SampleWiringTest {
     @Test
     void sampleAgentsAndModelsWireUp() {
         try (var ctx = new AnnotationConfigApplicationContext(SampleConfiguration.class)) {
-            AgenticSystem system = ctx.getBean(AgenticSystem.class);
+            AgenticSystem system = ctx.getBean(AgenticSystemHolder.class).current();
 
             assertThat(system.definition().id()).isEqualTo("abc-supervisor");
             assertThat(system.registeredSubAgentNames())
@@ -39,7 +40,7 @@ class SampleWiringTest {
             assertThat(binding.unselectedTools()).isEmpty();
             assertThat(binding.emptySelections()).isEmpty();
             // skills: loaded with their descriptions, listed per specialist, preamble appended
-            var skills = ctx.getBean(io.github.achulaprasanna.agentic.skill.SkillLibrary.class);
+            var skills = system.skills();
             assertThat(skills.names())
                     .containsExactlyInAnyOrder("abc-response-style", "project-health-rules", "timesheet-policies");
             assertThat(skills.forAgent(List.copyOf(skills.names())).formatAvailableSkills())

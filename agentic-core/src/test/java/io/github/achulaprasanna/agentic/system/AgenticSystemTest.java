@@ -119,7 +119,7 @@ class AgenticSystemTest {
     @Test
     void buildsSupervisorWithAllSubAgentsFromTheFiles() {
         start(Map.of());
-        AgenticSystem system = ctx.getBean(AgenticSystem.class);
+        AgenticSystem system = ctx.getBean(AgenticSystemHolder.class).current();
 
         assertThat(system.definition().id()).isEqualTo("test-supervisor");
         assertThat(system.registeredSubAgentNames()).containsExactlyInAnyOrder("alpha", "beta", "delta", "echo", "gamma");
@@ -130,7 +130,7 @@ class AgenticSystemTest {
     @Test
     void customAgentBeanIsRegisteredAsANonAiSubAgentWithTheFileDescription() {
         start(Map.of());
-        var echo = ((AgentInstance) ctx.getBean(AgenticSystem.class).supervisor())
+        var echo = ((AgentInstance) ctx.getBean(AgenticSystemHolder.class).current().supervisor())
                 .subagents().stream()
                 .filter(a -> a.name().equals("echo"))
                 .findFirst()
@@ -524,12 +524,12 @@ class AgenticSystemTest {
         assertThat(second).contains("TURNS: <data name=\"recentTurns\">\nTurn 1 (")
                 .contains("User: How is A?\nAssistant: A is fine.");
         // planner memory: exactly one system message, first, and it is this turn's
-        var memory = ctx.getBean(AgenticSystem.class).supervisor().getChatMemory("c1").messages();
+        var memory = ctx.getBean(AgenticSystemHolder.class).current().supervisor().getChatMemory("c1").messages();
         assertThat(memory.get(0)).isInstanceOf(dev.langchain4j.data.message.SystemMessage.class);
         assertThat(memory).filteredOn(m -> m instanceof dev.langchain4j.data.message.SystemMessage).hasSize(1);
         assertThat(((dev.langchain4j.data.message.SystemMessage) memory.get(0)).text()).contains("Turn 1 (");
         // scope hygiene: turn 1 wrote task and alphaAnswer; turn 2 called no agent, so both must be gone
-        var scope = ctx.getBean(AgenticSystem.class).supervisor().getAgenticScope("c1");
+        var scope = ctx.getBean(AgenticSystemHolder.class).current().supervisor().getAgenticScope("c1");
         assertThat(scope.hasState("task")).isFalse();
         assertThat(scope.hasState("alphaAnswer")).isFalse();
         // L0: both turns recorded with their envelopes
@@ -614,7 +614,7 @@ class AgenticSystemTest {
     @Test
     void theToolBindingIsReportedAtStartup() {
         start(Map.of());
-        var binding = ctx.getBean(AgenticSystem.class).toolBinding();
+        var binding = ctx.getBean(AgenticSystemHolder.class).current().toolBinding();
 
         assertThat(binding.toolsByAgent()).containsExactly(Map.entry("gamma", List.of("abc_get_project")));
         // the framework's recall tools have no agent in the test definitions
@@ -627,7 +627,7 @@ class AgenticSystemTest {
     void aNewTaggedToolReachesTheAgentWithoutChangingItsDefinition() {
         start(Map.of(), ExtraToolConfig.class);
 
-        assertThat(ctx.getBean(AgenticSystem.class).toolBinding().toolsByAgent().get("gamma"))
+        assertThat(ctx.getBean(AgenticSystemHolder.class).current().toolBinding().toolsByAgent().get("gamma"))
                 .containsExactly("abc_get_project", "abc_get_project_milestones");
     }
 

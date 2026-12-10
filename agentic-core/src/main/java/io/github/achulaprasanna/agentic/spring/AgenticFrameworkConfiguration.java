@@ -4,9 +4,12 @@ import io.github.achulaprasanna.agentic.AgenticAssistant;
 import io.github.achulaprasanna.agentic.definition.ClasspathDefinitionSource;
 import io.github.achulaprasanna.agentic.definition.DefinitionException;
 import io.github.achulaprasanna.agentic.definition.DefinitionSource;
-import io.github.achulaprasanna.agentic.definition.DefinitionValidator;
-import io.github.achulaprasanna.agentic.system.AgenticSystem;
-import io.github.achulaprasanna.agentic.system.AgenticSystemBuilder;
+import io.github.achulaprasanna.agentic.definition.CompositeDefinitionSource;
+import io.github.achulaprasanna.agentic.definition.FileSystemDefinitionSource;
+import io.github.achulaprasanna.agentic.definition.PromptFragments;
+import io.github.achulaprasanna.agentic.system.AgenticSystemFactory;
+import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
+import io.github.achulaprasanna.agentic.system.DefinitionWatcher;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
@@ -22,8 +25,6 @@ import io.github.achulaprasanna.agentic.memory.ConversationTranscript;
 import io.github.achulaprasanna.agentic.memory.InMemoryConversationTranscript;
 import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
-import io.github.achulaprasanna.agentic.system.BudgetCheck;
-import io.github.achulaprasanna.agentic.system.SpecialistContext;
 import java.time.Clock;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
@@ -34,6 +35,8 @@ import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,6 +50,7 @@ import org.springframework.context.annotation.PropertySource;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
 /**
  * Plain Spring 7 configuration of the framework. Import it into a host context, or use
@@ -69,6 +73,9 @@ import org.springframework.core.io.ResourceLoader;
  * agentic.skills.location        = classpath:/skills/
  * agentic.envelope.max-tokens    = 800
  * agentic.envelope.repair-retries = 2
+ * agentic.definitions.directory  = (none)   folder with agents/, prompts/, skills/ that override the classpath
+ * agentic.reload.enabled         = true     watch that folder and hot-reload (set false in production if unwanted)
+ * agentic.reload.debounce        = 500ms
  * </pre>
  *
  * A host can replace a bean (e.g. {@code agentDefinitionSource}) by defining one with the same name; plain Spring
@@ -147,7 +154,6 @@ public class AgenticFrameworkConfiguration {
     public ConversationSummarizer agenticConversationSummarizer(
             Environment env,
             ModelRegistry agenticModelRegistry,
-            DefinitionSource agentDefinitionSource,
             MemorySettings agenticMemorySettings,
             TokenCountEstimator agenticTokenCountEstimator) {
         String profile = env.getProperty("agentic.memory.summary-model", "default");
@@ -156,17 +162,31 @@ public class AgenticFrameworkConfiguration {
                     + "' (known: " + agenticModelRegistry.profileNames() + ")");
         }
         return new ConversationSummarizer(
-                agenticModelRegistry.chatModel(profile),
-                prompt(agentDefinitionSource, "conversation-summary"),
-                agenticMemorySettings,
-                agenticTokenCountEstimator);
+                agenticModelRegistry.chatModel(profile), agenticMemorySettings, agenticTokenCountEstimator);
     }
 
+    /**
+     * Classpath definitions, overridden by id by the files in {@code agentic.definitions.directory}/agents if that is
+     * set. Prompt fragments are looked up in the directory's {@code prompts/} first, then on the classpath.
+     */
     @Bean
     public DefinitionSource agentDefinitionSource(Environment env) {
-        return new ClasspathDefinitionSource(
-                env.getProperty("agentic.definitions.location", "classpath:/agents/"),
+        Path directory = overrideDirectory(env);
+        PromptFragments fragments = PromptFragments.of(
+                directory == null ? null : directory.resolve("prompts"),
                 env.getProperty("agentic.prompts.location", "classpath:/prompts/"));
+        DefinitionSource classpath = new ClasspathDefinitionSource(new PathMatchingResourcePatternResolver(),
+                env.getProperty("agentic.definitions.location", "classpath:/agents/"), fragments);
+        if (directory == null) {
+            return classpath;
+        }
+        return new CompositeDefinitionSource(
+                List.of(classpath, new FileSystemDefinitionSource(directory.resolve("agents"), fragments)));
+    }
+
+    static Path overrideDirectory(Environment env) {
+        String dir = env.getProperty("agentic.definitions.directory");
+        return dir == null || dir.isBlank() ? null : Path.of(dir.strip()).toAbsolutePath().normalize();
     }
 
     @Bean
@@ -238,15 +258,14 @@ public class AgenticFrameworkConfiguration {
                 env.getProperty("agentic.envelope.repair-retries", Integer.class, d.repairRetries()));
     }
 
-    /** Skills ({@code <name>/SKILL.md}) that specialists may list; none if the location doesn't exist. */
+    /**
+     * The current agent graph, rebuilt on reload. Skills come from {@code agentic.skills.location}, overridden by name
+     * by {@code agentic.definitions.directory}/skills.
+     */
     @Bean
-    public SkillLibrary agenticSkillLibrary(Environment env, ResourceLoader resourceLoader) {
-        return SkillLibrary.load(env.getProperty("agentic.skills.location", "classpath:/skills/"),
-                resourceLoader.getClassLoader());
-    }
-
-    @Bean
-    public AgenticSystem agenticSystem(
+    public AgenticSystemHolder agenticSystemHolder(
+            Environment env,
+            ResourceLoader resourceLoader,
             DefinitionSource agentDefinitionSource,
             ModelRegistry agenticModelRegistry,
             ListableBeanFactory beanFactory,
@@ -254,67 +273,66 @@ public class AgenticFrameworkConfiguration {
             ToolCatalog agenticToolCatalog,
             ToolSettings agenticToolSettings,
             TokenCountEstimator agenticTokenCountEstimator,
-            SkillLibrary agenticSkillLibrary,
             EnvelopeSettings agenticEnvelopeSettings,
             MemorySettings agenticMemorySettings,
             SupervisorContextRenderer agenticSupervisorContextRenderer,
             ContextBudget agenticContextBudget,
             Clock agenticClock) {
-        Map<String, CustomAgent> customAgents = beanFactory.getBeansOfType(CustomAgent.class);
-        var definitions = agentDefinitionSource.load();
-        DefinitionValidator.validate(definitions, agenticModelRegistry.profileNames(), customAgents.keySet(),
-                agenticSkillLibrary.names());
-        List<String> templateProblems = new ArrayList<>();
-        definitions.stream()
-                .filter(d -> d.isSupervisor())
-                .forEach(d -> templateProblems.addAll(
-                        agenticSupervisorContextRenderer.problems(d.systemPrompt(), d.origin())));
-        if (!templateProblems.isEmpty()) {
-            throw new DefinitionException(templateProblems);
+        List<String> skillLocations = new ArrayList<>();
+        skillLocations.add(env.getProperty("agentic.skills.location", "classpath:/skills/"));
+        Path directory = overrideDirectory(env);
+        if (directory != null) {
+            skillLocations.add(directory.resolve("skills").toString());
         }
-        String specialistContextTemplate = prompt(agentDefinitionSource, "specialist-context");
-        BudgetCheck.check(definitions, new BudgetCheck.Inputs(agenticModelRegistry, agenticToolCatalog,
-                agenticToolSettings, agenticSkillLibrary, agenticEnvelopeSettings, agenticContextBudget.maxTokens(),
-                agenticMemorySettings.plannerMaxTokens(), specialistContextTemplate, agenticTokenCountEstimator));
-        return new AgenticSystemBuilder(
-                        agenticModelRegistry,
-                        customAgents,
-                        agenticLimits,
-                        agenticToolCatalog,
-                        agenticToolSettings,
-                        agenticTokenCountEstimator,
-                        agenticSkillLibrary,
-                        agenticEnvelopeSettings,
-                        agenticMemorySettings,
-                        new SpecialistContext(specialistContextTemplate, agenticClock))
-                .build(definitions);
+        ClassLoader classLoader = resourceLoader.getClassLoader();
+        var factory = new AgenticSystemFactory(
+                agentDefinitionSource,
+                () -> SkillLibrary.load(skillLocations, classLoader),
+                () -> beanFactory.getBeansOfType(CustomAgent.class),
+                agenticModelRegistry,
+                agenticToolCatalog,
+                agenticSupervisorContextRenderer,
+                agenticTokenCountEstimator,
+                agenticClock,
+                new AgenticSystemFactory.Settings(agenticLimits, agenticToolSettings, agenticEnvelopeSettings,
+                        agenticMemorySettings, agenticContextBudget.maxTokens()));
+        return new AgenticSystemHolder(factory);
+    }
+
+    /**
+     * Hot reload: watches {@code agentic.definitions.directory} when it is set and {@code agentic.reload.enabled} is
+     * not {@code false}. Otherwise a no-op holder bean, so hosts can always inject it.
+     */
+    @Bean(destroyMethod = "close")
+    public AutoCloseable agenticDefinitionWatcher(Environment env, AgenticSystemHolder agenticSystemHolder)
+            throws IOException {
+        Path directory = overrideDirectory(env);
+        boolean enabled = env.getProperty("agentic.reload.enabled", Boolean.class, true);
+        if (directory == null || !enabled) {
+            if (directory != null) {
+                LOG.info("Hot reload is off (agentic.reload.enabled=false); changes in {} need a restart", directory);
+            }
+            return () -> {};
+        }
+        if (!Files.isDirectory(directory)) {
+            LOG.warn("agentic.definitions.directory {} does not exist: nothing to watch", directory);
+            return () -> {};
+        }
+        Duration debounce = ModelProfiles.duration(env.getProperty("agentic.reload.debounce", "500ms"),
+                "agentic.reload.debounce");
+        return new DefinitionWatcher(directory, debounce, agenticSystemHolder::reload);
     }
 
     @Bean(destroyMethod = "close")
     public AgenticAssistant agenticAssistant(
-            AgenticSystem agenticSystem,
+            AgenticSystemHolder agenticSystemHolder,
             AgenticLimits agenticLimits,
             ConversationTranscript agenticConversationTranscript,
             ContextBudget agenticContextBudget,
             ConversationSummarizer agenticConversationSummarizer,
             Clock agenticClock) {
-        return new AgenticAssistant(agenticSystem, agenticLimits, agenticConversationTranscript,
+        return new AgenticAssistant(agenticSystemHolder, agenticLimits, agenticConversationTranscript,
                 agenticContextBudget, agenticConversationSummarizer, agenticClock);
-    }
-
-    /** A prompt file of the host, else the framework's default ({@code META-INF/agentic/prompts/<name>.md}). */
-    static String prompt(DefinitionSource source, String name) {
-        return source.promptFragment(name).orElseGet(() -> {
-            String path = "META-INF/agentic/prompts/" + name + ".md";
-            try (var in = AgenticFrameworkConfiguration.class.getClassLoader().getResourceAsStream(path)) {
-                if (in == null) {
-                    throw new DefinitionException("framework prompt not found: classpath:/" + path);
-                }
-                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                throw new DefinitionException("cannot read classpath:/" + path, e);
-            }
-        });
     }
 
     /** Spring beans first, then ServiceLoader entries whose class is not already registered as a bean. */

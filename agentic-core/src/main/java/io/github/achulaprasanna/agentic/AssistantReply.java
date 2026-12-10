@@ -8,8 +8,10 @@ import java.util.List;
  *                       empty when the supervisor answered by itself
  * @param specialistResults the envelopes specialists returned, in order (for the transcript, the entity register and
  *                       debugging; the user sees only {@code answer})
+ * @param graphVersion   the agent graph that answered ({@code <sequence>-<hash>}, see hot reload)
  */
-public record AssistantReply(String answer, List<String> invokedAgents, List<SpecialistResult> specialistResults) {
+public record AssistantReply(
+        String answer, List<String> invokedAgents, List<SpecialistResult> specialistResults, String graphVersion) {
 
     public AssistantReply {
         invokedAgents = List.copyOf(invokedAgents);

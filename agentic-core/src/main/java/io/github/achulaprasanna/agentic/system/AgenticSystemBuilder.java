@@ -146,7 +146,8 @@ public class AgenticSystemBuilder {
         if (supervisorDef.outputKey() != null) {
             builder.outputKey(supervisorDef.outputKey());
         }
-        return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder, toolBindingReport(subDefs));
+        return new AgenticSystem(builder.build(), supervisorDef, subDefs, recorder, toolBindingReport(subDefs), skills,
+                null, null);
     }
 
     /** {@code task} plus every definition's {@code outputKey}: taken from the definitions, not hard-coded. */

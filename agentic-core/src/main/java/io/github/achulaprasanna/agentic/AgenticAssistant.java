@@ -11,6 +11,7 @@ import io.github.achulaprasanna.agentic.memory.Turn;
 import io.github.achulaprasanna.agentic.model.CurrentAgent;
 import io.github.achulaprasanna.agentic.system.AgenticLimits;
 import io.github.achulaprasanna.agentic.system.AgenticSystem;
+import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import java.time.Clock;
 import java.time.ZonedDateTime;
 import java.util.List;
@@ -41,7 +42,7 @@ public class AgenticAssistant implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(AgenticAssistant.class);
     private static final AtomicInteger THREAD_COUNTER = new AtomicInteger();
 
-    private final AgenticSystem system;
+    private final AgenticSystemHolder systems;
     private final AgenticLimits limits;
     private final ConversationTranscript transcript;
     private final ContextBudget contextBudget;
@@ -59,13 +60,13 @@ public class AgenticAssistant implements AutoCloseable {
     private final Map<String, Future<?>> pendingSummaries = new ConcurrentHashMap<>();
 
     public AgenticAssistant(
-            AgenticSystem system,
+            AgenticSystemHolder systems,
             AgenticLimits limits,
             ConversationTranscript transcript,
             ContextBudget contextBudget,
             ConversationSummarizer summarizer,
             Clock clock) {
-        this.system = system;
+        this.systems = systems;
         this.limits = limits;
         this.transcript = transcript;
         this.contextBudget = contextBudget;
@@ -101,6 +102,8 @@ public class AgenticAssistant implements AutoCloseable {
         lock.lock();
         try {
             awaitPendingSummary(conversationId);
+            // one graph for the whole turn: a hot reload during the call doesn't affect it
+            AgenticSystem system = systems.current();
             List<Turn> turns = transcript.turns(conversationId);
             String supervisorContext = contextBudget.render(
                     system.definition().systemPrompt(), conversationContext(context, turns));
@@ -113,10 +116,10 @@ public class AgenticAssistant implements AutoCloseable {
                     CurrentAgent.reset();
                 }
             });
-            AssistantReply reply = await(call, conversationId);
+            AssistantReply reply = await(call, conversationId, system);
             transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
                     reply.answer(), reply.invokedAgents(), reply.specialistResults()));
-            scheduleSummary(conversationId);
+            scheduleSummary(conversationId, system.summaryPrompt());
             return reply;
         } finally {
             lock.unlock();
@@ -137,11 +140,12 @@ public class AgenticAssistant implements AutoCloseable {
                 turns.size());
     }
 
-    private AssistantReply await(Future<String> call, String conversationId) {
+    private AssistantReply await(Future<String> call, String conversationId, AgenticSystem system) {
         try {
             String answer = call.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
             List<SpecialistResult> results = system.recorder().drainResults(conversationId);
-            return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId), results);
+            return new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId), results,
+                    system.version());
         } catch (TimeoutException e) {
             call.cancel(true);
             system.recorder().reset(conversationId);
@@ -162,13 +166,13 @@ public class AgenticAssistant implements AutoCloseable {
     }
 
     /** After the answer: fold turns that left the verbatim window into the summary, off the user's path. */
-    private void scheduleSummary(String conversationId) {
+    private void scheduleSummary(String conversationId, String summaryPrompt) {
         if (summarizer.due(transcript.turns(conversationId), transcript.summary(conversationId)).isEmpty()) {
             return;
         }
         pendingSummaries.put(conversationId, executor.submit(() -> {
             try {
-                summarizer.update(conversationId, transcript);
+                summarizer.update(conversationId, transcript, summaryPrompt);
             } catch (RuntimeException e) {
                 // the turns stay in the verbatim window; the next turn tries again
                 LOG.warn("Conversation {}: summary update failed", conversationId, e);
@@ -195,8 +199,9 @@ public class AgenticAssistant implements AutoCloseable {
         }
     }
 
+    /** The current agent graph (it may be replaced by a hot reload at any time). */
     public AgenticSystem system() {
-        return system;
+        return systems.current();
     }
 
     public ConversationTranscript transcript() {
