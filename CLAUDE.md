@@ -6,8 +6,9 @@ web application** (same JVM, same Spring context, same Tomcat). On top of it we 
 **ABC Assistant**: an LLM supervisor that delegates to ABC-module specialist agents
 (Demand, Portfolio, Program, Project, Resource, Financial, Time, Help).
 
-Phase 1 (skeleton) is done. Each later phase has its own prompt in `docs/phases/`.
-Implement only the phase you are asked to implement.
+Each phase has its own prompt in a `phase-*.md` file at the repository root. Phases are built in
+the order of the Phase status list below (not their numbers). Implement only the phase you are asked
+to implement.
 
 ## Pinned tech stack (must match ABC exactly)
 | Component          | Version         | Notes |
@@ -67,11 +68,14 @@ already ships in `WEB-INF/lib` are `provided` scope in modules deployed into ABC
   and propose the least-bad option. Never silently work around it.
 
 ## Phase status
+Build order, decided 2026-12-10 (finish the in-memory backend first, then storage, then the host
+integration):
 - [x] Phase 1 — Skeleton (definitions from classpath, supervisor routing, model registry, custom agents)
 - [x] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
-- [ ] Phase 3 — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
-- [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory)
-- [ ] Phase 5 — Write actions with human confirmation (pause/resume, audit)
+- [ ] Phase 3a — Thread handling (bounded execution, per-server and per-user caps, cancellation, timeouts)
+- [ ] Phase 5 — Write actions with human confirmation (pause/resume, audit), in memory first
+- [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory, pending actions)
+- [ ] Phase 3b — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
 - [ ] Phase 6 — Security and governance (permission-filtered tools, guardrails, budgets, residency)
 - [ ] Phase 7 — Full ABC coverage (remaining specialists, Help RAG, MCP client)
 - [ ] Phase 8 — Observability, evals, production chat UI

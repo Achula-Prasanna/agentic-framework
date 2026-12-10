@@ -2,6 +2,17 @@
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 
+> **Order (2026-12-10).** Built right after Phase 3a, before storage (Phase 4) and the host
+> integration (Phase 3b). What that changes here:
+> - PendingActions, the audit record and suspended runs sit behind SPIs with **in-memory**
+>   implementations; they are lost on restart until Phase 4 persists them ("even across a
+>   restart" below is a Phase 4 acceptance criterion).
+> - There is no ABC data to write to yet: Step 0 and the real write tools move to the ABC
+>   integration. Here the mock gateway gets a few **mock write operations** so propose → confirm
+>   → execute, cancel, expiry and stale-version checks can be tested end to end.
+> - The SSE event and HTTP endpoints (5.2) arrive with Phase 3b; until then confirmation and
+>   cancellation are Java API calls (`AgenticAssistant`), used by tests and the console demo.
+
 ## Goal
 Let agents *propose* changes to ABC. They execute only after the user explicitly confirms
 in the UI. Runs pause while waiting and resume afterwards, even across a restart.

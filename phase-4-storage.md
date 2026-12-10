@@ -2,6 +2,10 @@
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 
+> **Order (2026-12-10).** Built after Phase 5, so besides conversations and memory it persists what
+> Phase 5 keeps in memory: pending actions, audit records and suspended runs, behind the SPIs Phase 5
+> introduced. Phase 5's "resume even across a restart" is verified here.
+
 ## Goal
 Make conversations, agent memory and agentic run state survive restarts, behind storage
 SPIs with interchangeable adapters. The agent flow must behave the same on every adapter.

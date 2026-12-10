@@ -1,6 +1,22 @@
-# Phase 3 — Embed in ABC (read-only)
+# Phase 3b — Embed in ABC (read-only)
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
+
+> **Order and scope (2026-12-10).** Built after Phases 3a, 5 and 4. Thread handling (bounded
+> execution, caps, cancellation, timeouts) moved to Phase 3a; here the web layer only uses it (a
+> client disconnect calls the turn's `cancel()`). Findings from planning:
+> - **Generic vs host-specific.** The web API, SSE events, `UserContextResolver` and
+>   `EntityLinkResolver` hooks, health endpoint and dev page are generic and belong in this
+>   framework. Step 0 discovery, the classpath check against ABC's `WEB-INF/lib`, ABC's Spring
+>   import point, ABC's implementations of those hooks, the ABC tool source and `ToolAccessPolicy`,
+>   CSRF and config locations belong in the ABC codebase.
+> - **SpringDoc 3.1.1 requires Spring Boot 4.1** (`spring-boot-starter`, `-autoconfigure`), which
+>   the enforcer bans. The framework annotates its controllers with the Boot-free
+>   `swagger-annotations-jakarta` only; the host's OpenAPI setup publishes them, so acceptance 6 is
+>   checked in the host.
+> - **No token streaming of the final answer**: the 1.24.1-beta34 supervisor has no streaming
+>   model and writes its answer inside the planner's JSON `done` step. Stream progress events and
+>   send the answer in one piece (3.3).
 
 ## Goal
 Run the framework **inside ABC** for real logged-in users, with read-only access to real
@@ -32,16 +48,15 @@ Investigate, then write `docs/abc-integration-discovery.md`, and **stop for appr
   (default false).
 - Enforcer and dependency checks run against ABC's actual library set.
 
-### 3.2 Async chat API
+### 3.2 Async chat API (on top of Phase 3a)
 - Spring MVC controllers under a configurable base path (decide it in discovery; follow
   ABC's URL conventions):
   - `POST {base}/conversations/{conversationId}/messages`: body `{message, pageContext?}`,
     response is an SSE stream.
   - `GET {base}/health`: framework status, graph version, model profiles available.
-- Use `SseEmitter` (Servlet async). LLM work runs on a dedicated, bounded executor
-  (virtual threads if the JDK supports them), **never on Tomcat request threads**.
-- A concurrency cap per server and per user (reject with a clear error when exceeded).
-  Turn timeout. A client disconnect cancels the running turn.
+- Use `SseEmitter` (Servlet async) over Phase 3a's asynchronous turn API, so LLM work never runs on
+  Tomcat request threads. Phase 3a's caps and timeout apply; their rejections become HTTP errors
+  (e.g. 429 for busy). A client disconnect calls the turn's `cancel()`.
 - Document with SpringDoc 3.1.1 annotations.
 
 ### 3.3 Streaming and progress events
