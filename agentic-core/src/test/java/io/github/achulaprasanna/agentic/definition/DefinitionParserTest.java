@@ -1,0 +1,130 @@
+package io.github.achulaprasanna.agentic.definition;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+
+class DefinitionParserTest {
+
+    private final DefinitionParser parser =
+            new DefinitionParser(new PromptIncludes(name -> Optional.ofNullable(Map.of(
+                    "no-data", "Live data is not connected.",
+                    "outer", "outer {{include: no-data}}").get(name))));
+
+    @Test
+    void parsesMarkdownFrontMatterAndBody() {
+        String md = """
+                ---
+                id: project-specialist
+                type: specialist
+                description: >
+                  Answers questions about projects.
+                  Not for time sheets.
+                model: default
+                outputKey: projectAnswer
+                ---
+                # Role
+                You are the Project specialist.
+                {{include: no-data}}
+                """;
+
+        AgentDefinition d = parser.parse("project-specialist.md", md, "classpath:/agents/project-specialist.md");
+
+        assertThat(d.id()).isEqualTo("project-specialist");
+        assertThat(d.type()).isEqualTo(AgentType.SPECIALIST);
+        assertThat(d.description()).isEqualTo("Answers questions about projects. Not for time sheets.");
+        assertThat(d.model()).isEqualTo("default");
+        assertThat(d.outputKey()).isEqualTo("projectAnswer");
+        assertThat(d.handler()).isNull();
+        assertThat(d.systemPrompt())
+                .startsWith("# Role")
+                .contains("You are the Project specialist.")
+                .endsWith("Live data is not connected.");
+        assertThat(d.origin()).isEqualTo("classpath:/agents/project-specialist.md");
+    }
+
+    @Test
+    void parsesJson() {
+        String json = """
+                {"id": "time-specialist", "type": "specialist", "description": "Time sheets.",
+                 "model": "fast", "systemPrompt": "You are the Time specialist. {{include: outer}}"}
+                """;
+
+        AgentDefinition d = parser.parse("time.json", json, "classpath:/agents/time.json");
+
+        assertThat(d.id()).isEqualTo("time-specialist");
+        assertThat(d.model()).isEqualTo("fast");
+        assertThat(d.systemPrompt()).isEqualTo("You are the Time specialist. outer Live data is not connected.");
+    }
+
+    @Test
+    void markdownAndJsonProduceTheSameRecord() {
+        AgentDefinition md = parser.parse("a.md", """
+                ---
+                id: a
+                type: custom
+                description: d
+                handler: bean
+                ---
+                """, "x");
+        AgentDefinition json = parser.parse(
+                "a.json", "{\"id\":\"a\",\"type\":\"custom\",\"description\":\"d\",\"handler\":\"bean\"}", "x");
+        assertThat(md).isEqualTo(json);
+    }
+
+    @Test
+    void typeIsCaseInsensitive() {
+        AgentDefinition d = parser.parse("s.md", "---\nid: s\ntype: Supervisor\nmodel: m\n---\nbody\n", "s.md");
+        assertThat(d.isSupervisor()).isTrue();
+    }
+
+    @Test
+    void rejectsUnknownFieldNamingTheFile() {
+        assertThatThrownBy(() -> parser.parse("x.md", "---\nid: x\ntype: specialist\nprompt: hi\n---\n", "agents/x.md"))
+                .isInstanceOf(DefinitionException.class)
+                .hasMessageContaining("agents/x.md")
+                .hasMessageContaining("unknown field(s) [prompt]");
+    }
+
+    @Test
+    void rejectsUnknownType() {
+        assertThatThrownBy(() -> parser.parse("x.json", "{\"id\":\"x\",\"type\":\"router\"}", "agents/x.json"))
+                .hasMessageContaining("agents/x.json")
+                .hasMessageContaining("unknown type 'router'");
+    }
+
+    @Test
+    void rejectsMissingFrontMatter() {
+        assertThatThrownBy(() -> parser.parse("x.md", "# just a prompt", "agents/x.md"))
+                .hasMessageContaining("agents/x.md")
+                .hasMessageContaining("missing YAML front matter");
+    }
+
+    @Test
+    void rejectsUnclosedFrontMatter() {
+        assertThatThrownBy(() -> parser.parse("x.md", "---\nid: x\ntype: specialist\n", "agents/x.md"))
+                .hasMessageContaining("not closed");
+    }
+
+    @Test
+    void rejectsMalformedJson() {
+        assertThatThrownBy(() -> parser.parse("x.json", "{\"id\": ", "agents/x.json"))
+                .hasMessageContaining("agents/x.json")
+                .hasMessageContaining("cannot parse JSON");
+    }
+
+    @Test
+    void rejectsNonStringField() {
+        assertThatThrownBy(() -> parser.parse("x.json", "{\"id\": 5, \"type\": \"custom\"}", "agents/x.json"))
+                .hasMessageContaining("field 'id' must be a string");
+    }
+
+    @Test
+    void rejectsUnsupportedExtension() {
+        assertThatThrownBy(() -> parser.parse("x.yaml", "id: x", "agents/x.yaml"))
+                .hasMessageContaining("unsupported file type");
+    }
+}

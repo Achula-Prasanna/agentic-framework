@@ -1,0 +1,9 @@
+profiles:
+  default:
+    provider: scripted
+    modelName: "${TEST_MODEL_NAME:scripted-default}"
+  fast:
+    provider: scripted
+    modelName: scripted-fast
+    temperature: 0.1
+    timeout: 5s

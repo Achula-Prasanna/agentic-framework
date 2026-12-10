@@ -1,0 +1,35 @@
+# Named model profiles. Agents pick one with `model: <profile>`.
+# String values may use ${ENV_VAR:default}. API keys: only the NAME of an env var (apiKeyEnv), never the key.
+profiles:
+  # LM Studio (OpenAI-compatible). Used by the demo.
+  default:
+    provider: openai-compatible
+    baseUrl: "${LMSTUDIO_BASE_URL:http://localhost:1234/v1}"
+    modelName: "${LMSTUDIO_MODEL:qwen2.5-7b-instruct}"
+    temperature: 0.1
+    timeout: 120s
+    apiKeyEnv: LMSTUDIO_API_KEY        # optional; LM Studio ignores it
+
+  # Same server, could point at a smaller/faster model for specialists.
+  fast:
+    provider: openai-compatible
+    baseUrl: "${LMSTUDIO_BASE_URL:http://localhost:1234/v1}"
+    modelName: "${LMSTUDIO_FAST_MODEL:${LMSTUDIO_MODEL:qwen2.5-7b-instruct}}"
+    temperature: 0.2
+    timeout: 120s
+
+  # Hosted OpenAI (needs OPENAI_API_KEY in the environment).
+  openai:
+    provider: openai
+    modelName: "${OPENAI_MODEL:gpt-4o-mini}"
+    temperature: 0.1
+    timeout: 60s
+    apiKeyEnv: OPENAI_API_KEY
+
+  # Served by OllamaModelProvider (sample module) -- proves the ModelProvider extension point.
+  local-ollama:
+    provider: ollama
+    baseUrl: "${OLLAMA_BASE_URL:http://localhost:11434}"
+    modelName: "${OLLAMA_MODEL:llama3.1}"
+    temperature: 0.1
+    timeout: 120s

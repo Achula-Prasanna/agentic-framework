@@ -1,0 +1,21 @@
+package io.github.achulaprasanna.agentic.system;
+
+import dev.langchain4j.agentic.Agent;
+import dev.langchain4j.agentic.scope.AgenticScopeAccess;
+import dev.langchain4j.service.MemoryId;
+import dev.langchain4j.service.V;
+import dev.langchain4j.service.memory.ChatMemoryAccess;
+
+/**
+ * The one Java interface the framework needs: the typed entry point of the LangChain4j supervisor.
+ *
+ * <p>LangChain4j's built-in {@code SupervisorAgent} has no {@code @MemoryId} parameter, so every call would get a new,
+ * ephemeral AgenticScope and no conversation memory. Declaring {@code @MemoryId} here makes LangChain4j keep one
+ * AgenticScope and one planner chat memory per conversation id. The {@code request} variable name is required by
+ * LangChain4j's {@code SupervisorPlanner}, which reads the user request from the scope key {@code "request"}.
+ */
+public interface ConversationalSupervisor extends AgenticScopeAccess, ChatMemoryAccess {
+
+    @Agent
+    String chat(@MemoryId String conversationId, @V("request") String request);
+}

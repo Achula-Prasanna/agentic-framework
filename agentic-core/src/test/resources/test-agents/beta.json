@@ -1,0 +1,8 @@
+{
+  "$schema": "classpath:/META-INF/agentic/agent-definition.schema.json",
+  "id": "beta",
+  "type": "specialist",
+  "description": "Handles beta questions.",
+  "model": "default",
+  "systemPrompt": "Beta specialist.\n{{include: no-data}}"
+}

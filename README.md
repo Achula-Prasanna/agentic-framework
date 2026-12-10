@@ -1,0 +1,160 @@
+# ABC Agentic Framework — Phase 1 (skeleton)
+
+A reusable Java framework for LLM agents, built on **LangChain4j 1.24.1 / langchain4j-agentic 1.24.1-beta34**
+and **plain Spring 7.0.9** (no Spring Boot). It's meant to be embedded in ABC.
+
+Agents are defined in `.md` or `.json` files. A LangChain4j **supervisor** LLM decides which agent(s) to call,
+based on their descriptions. Java only loads the definitions, builds the agents, wires the models and enforces
+limits. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design and the known LangChain4j limitations.
+
+```
+agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven Enforcer rules
+├── agentic-core            the framework (definitions, models, agentic system builder, facade, Spring config)
+└── agentic-sample          sample ABC agents, EchoCustomAgent, OllamaModelProvider, console demo
+```
+
+## Requirements
+
+- JDK **17 or newer** (17, 21 and 25 all work; bytecode targets Java 17 and the enforcer requires `[17,)`)
+- Maven 3.9+
+- For the demo: LM Studio (or any OpenAI-compatible server) with a model loaded and the server started
+
+## Build
+
+```bash
+mvn verify            # compile, unit tests (scripted ChatModel, no LLM), enforcer rules
+mvn verify -Pllm      # ONLY the @Tag("llm") routing tests, against the model in models.yaml
+```
+
+## Run the demo (LM Studio)
+
+```bash
+export LMSTUDIO_BASE_URL=http://localhost:1234/v1     # default
+export LMSTUDIO_MODEL=qwen2.5-7b-instruct             # the model id shown in LM Studio
+mvn -q install -DskipTests
+mvn -q -pl agentic-sample exec:java
+```
+
+```
+you> What's the status of project Apollo?
+assistant> I'd look up project Apollo's overall status, schedule, milestones ... Live data isn't connected yet ...
+  [agents invoked: project-specialist]
+```
+
+`/new` starts a new conversation and `/quit` exits. To see the supervisor's routing decisions in the log, set
+`org.slf4j.simpleLogger.log.dev.langchain4j.agentic.supervisor=info` in
+`agentic-sample/src/main/resources/simplelogger.properties`.
+
+Routing quality depends on the model. LangChain4j's supervisor asks the model for strict JSON on every step,
+so very small local models may mis-route or fail to parse. A 7B+ instruct model is a sensible minimum.
+
+## Embed in a host Spring 7 context
+
+```java
+@Configuration
+@EnableAgenticFramework            // imports AgenticFrameworkConfiguration
+@ComponentScan("com.example.myagents")
+class HostConfig {}
+
+AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
+AssistantReply reply = assistant.chat(conversationId, "Who is overallocated next month?");
+reply.answer();          // the supervisor's final answer
+reply.invokedAgents();   // e.g. [resource-specialist]
+```
+
+Properties are all optional and read from the Spring `Environment`. `classpath:agentic.properties` is loaded if
+it exists:
+
+| Property | Default |
+|---|---|
+| `agentic.definitions.location` | `classpath:/agents/` |
+| `agentic.prompts.location` | `classpath:/prompts/` |
+| `agentic.models.location` | `classpath:/models.yaml` |
+| `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
+| `agentic.limits.timeout` | `120s` (per `chat(...)` call) |
+| `agentic.memory.max-messages` | `20` (supervisor message window per conversation) |
+
+## Add an agent (file only, no Java)
+
+Drop a file into `src/main/resources/agents/` and restart. The supervisor sees it right away.
+
+```markdown
+---
+id: budget-specialist
+type: specialist
+description: >
+  Answers questions about project budgets, costs and forecasts.
+  Not for time sheets, schedules or resource capacity.
+model: default
+---
+# Role
+You are the Budget specialist ...
+{{include: no-live-data}}
+```
+
+- `description` is the **routing contract**. The supervisor LLM reads only this to decide when to call the
+  agent, so say what the agent handles *and* what it doesn't.
+- The body is the system prompt. `{{include: name}}` inserts `prompts/name(.md|.txt)` as plain text, and
+  includes can be nested. Any other `{{...}}` is rejected, because LangChain4j would treat it as a template
+  variable.
+- The JSON form has the same fields, with `systemPrompt` as a string. The schema is in
+  `agentic-core/src/main/resources/META-INF/agentic/agent-definition.schema.json`.
+- At startup the framework fails fast if a required field is missing, an id is duplicated, a model profile is
+  unknown, there isn't exactly one supervisor, or a handler bean is missing. Every error message names the file.
+
+Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction.
+
+## Add a custom Java agent
+
+1. Implement `CustomAgent` and register it as a Spring bean:
+
+   ```java
+   @Component("echoCustomAgent")
+   public class EchoCustomAgent implements CustomAgent {
+       public Object handle(String task, AgenticScope scope) { return "ECHO: " + task; }
+   }
+   ```
+
+2. Add a definition file so the supervisor knows when to call it:
+
+   ```markdown
+   ---
+   id: echo
+   type: custom
+   description: Returns the given text verbatim. Only when the user asks to echo something.
+   handler: echoCustomAgent
+   ---
+   ```
+
+The bean is wrapped with LangChain4j's own non-AI agent builder (`AgenticServices.nonAiAgentBuilder`), so to
+the supervisor it looks exactly like an LLM specialist.
+
+## Add a model profile
+
+Edit `models.yaml`. Values may use `${ENV_VAR:default}` placeholders. API keys come **only** from the
+environment variable named in `apiKeyEnv`, and an `apiKey:` field in the file is rejected.
+
+```yaml
+profiles:
+  fast:
+    provider: openai-compatible        # openai | openai-compatible | lmstudio | ollama (sample) | yours
+    baseUrl: "${LMSTUDIO_BASE_URL:http://localhost:1234/v1}"
+    modelName: qwen2.5-3b-instruct
+    temperature: 0.2
+    timeout: 60s                       # 60s, 500ms, 2m or ISO-8601 (PT60S)
+    apiKeyEnv: LMSTUDIO_API_KEY        # optional
+```
+
+Then point any agent at it with `model: fast`. Each agent can use a different profile.
+
+## Add a model provider
+
+Implement `ModelProvider` (`supports(providerName)` and `create(profile) → ChatModel`), then register it in
+either of these ways:
+
+- as a Spring bean in the host context, or
+- with ServiceLoader: list the class in `META-INF/services/io.github.achulaprasanna.agentic.model.ModelProvider`.
+
+`agentic-sample` registers `OllamaModelProvider` this way, from outside the framework module. Use the JDK HTTP
+client (`new JdkHttpClientBuilder()`), and exclude any OkHttp/Netty transport the provider module pulls in. The
+enforcer bans them anyway.

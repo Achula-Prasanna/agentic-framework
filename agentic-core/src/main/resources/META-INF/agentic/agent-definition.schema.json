@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Achula-Prasanna/agentic-framework/agent-definition.schema.json",
+  "title": "Agent definition",
+  "description": "One agent of the ABC agentic framework. The same fields appear as YAML front matter in .md files, where the markdown body replaces 'systemPrompt'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$",
+      "description": "Unique agent id; the name the supervisor LLM sees."
+    },
+    "type": { "enum": ["supervisor", "specialist", "custom"] },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Routing contract read by the supervisor LLM: what this agent handles and what it does not."
+    },
+    "model": { "type": "string", "description": "Name of a model profile in models.yaml." },
+    "outputKey": { "type": "string", "description": "Optional AgenticScope key for the agent's result." },
+    "handler": { "type": "string", "description": "Spring bean name of the CustomAgent (type: custom only)." },
+    "systemPrompt": {
+      "type": "string",
+      "description": "System prompt (specialist) or supervisor context (supervisor). Supports {{include: name}}."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "supervisor" } } },
+      "then": { "required": ["model", "systemPrompt"], "not": { "required": ["handler"] } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "specialist" } } },
+      "then": { "required": ["description", "model", "systemPrompt"], "not": { "required": ["handler"] } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "custom" } } },
+      "then": { "required": ["description", "handler"] }
+    }
+  ]
+}

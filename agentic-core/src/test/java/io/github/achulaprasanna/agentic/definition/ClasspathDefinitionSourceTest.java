@@ -1,0 +1,43 @@
+package io.github.achulaprasanna.agentic.definition;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+import org.junit.jupiter.api.Test;
+
+class ClasspathDefinitionSourceTest {
+
+    @Test
+    void loadsMarkdownAndJsonFilesWithIncludes() {
+        var source = new ClasspathDefinitionSource("classpath:/test-agents/", "classpath:/test-prompts/");
+
+        Map<String, AgentDefinition> byId = source.load().stream()
+                .collect(Collectors.toMap(AgentDefinition::id, Function.identity()));
+
+        assertThat(byId).containsOnlyKeys("test-supervisor", "alpha", "beta", "echo");
+        assertThat(byId.get("alpha").systemPrompt())
+                .isEqualTo("Alpha specialist.\nLive data is not connected. Never make up data.");
+        assertThat(byId.get("alpha").origin()).isEqualTo("classpath:/test-agents/alpha.md");
+        assertThat(byId.get("beta").systemPrompt())
+                .isEqualTo("Beta specialist.\nLive data is not connected. Never make up data.");
+        assertThat(byId.get("beta").origin()).isEqualTo("classpath:/test-agents/beta.json");
+        assertThat(byId.get("echo").type()).isEqualTo(AgentType.CUSTOM);
+        assertThat(byId.get("echo").handler()).isEqualTo("testEcho");
+        assertThat(byId.get("test-supervisor").systemPrompt()).isEqualTo("Route to the right agent. Be concise.");
+    }
+
+    @Test
+    void normalisesLocations() {
+        assertThat(ClasspathDefinitionSource.folder("classpath:/agents")).isEqualTo("agents/");
+        assertThat(ClasspathDefinitionSource.folder("/agents/")).isEqualTo("agents/");
+        assertThat(ClasspathDefinitionSource.folder("classpath*:agents/")).isEqualTo("agents/");
+    }
+
+    @Test
+    void emptyLocationYieldsNoDefinitions() {
+        assertThat(new ClasspathDefinitionSource("classpath:/does-not-exist/", "classpath:/test-prompts/").load())
+                .isEmpty();
+    }
+}

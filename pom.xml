@@ -1,0 +1,288 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.achulaprasanna.agentic</groupId>
+    <artifactId>agentic-framework-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>ABC Agentic Framework (parent)</name>
+
+    <modules>
+        <module>agentic-core</module>
+        <module>agentic-sample</module>
+    </modules>
+
+    <properties>
+        <!-- Bytecode targets Java 17 (the baseline of Spring 7, LangChain4j 1.24.1, Jackson 3 and JUnit 6),
+             so the framework runs on JDK 17, 21 and 25. Build with any of them. -->
+        <java.release>17</java.release>
+        <maven.compiler.release>${java.release}</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+
+        <!-- Host-application alignment: keep these in sync with ABC. -->
+        <langchain4j.version>1.24.1</langchain4j.version>
+        <langchain4j.beta.version>1.24.1-beta34</langchain4j.beta.version>
+        <spring.version>7.0.9</spring.version>
+        <jackson3.version>3.3.0</jackson3.version>
+        <!-- Jackson 2 is used internally by LangChain4j core / open-ai / ollama (com.fasterxml.*). -->
+        <jackson2.version>2.23.0</jackson2.version>
+        <netty.version>4.2.18.Final</netty.version>
+
+        <!-- Transitive alignment (values taken from langchain4j-parent 1.24.1 where applicable). -->
+        <slf4j.version>2.0.20</slf4j.version>
+        <jspecify.version>1.0.1</jspecify.version>
+        <junit.version>6.0.3</junit.version>
+        <assertj.version>3.27.3</assertj.version>
+
+        <!-- @Tag("llm") integration tests are skipped unless the "llm" profile is active (mvn verify -Pllm) -->
+        <excludedTestGroups>llm</excludedTestGroups>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- BOMs. First import wins on overlap: both Jackson BOMs manage com.fasterxml.jackson.core:jackson-annotations;
+                 the Jackson 2 BOM goes first so jackson-databind 2.23.0 gets its matching annotations (Jackson 3 accepts them). -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson2.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>tools.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson3.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework</groupId>
+                <artifactId>spring-framework-bom</artifactId>
+                <version>${spring.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-bom</artifactId>
+                <version>${langchain4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.netty</groupId>
+                <artifactId>netty-bom</artifactId>
+                <version>${netty.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
+            <!-- Explicit pins: the LangChain4j BOM does not manage beta modules. -->
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-core</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-agentic</artifactId>
+                <version>${langchain4j.beta.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-open-ai</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-ollama</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-http-client</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.langchain4j</groupId>
+                <artifactId>langchain4j-http-client-jdk</artifactId>
+                <version>${langchain4j.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-simple</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jspecify</groupId>
+                <artifactId>jspecify</artifactId>
+                <version>${jspecify.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.assertj</groupId>
+                <artifactId>assertj-core</artifactId>
+                <version>${assertj.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>io.github.achulaprasanna.agentic</groupId>
+                <artifactId>agentic-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-compiler-plugin</artifactId>
+                    <version>3.14.0</version>
+                    <configuration>
+                        <release>${java.release}</release>
+                        <parameters>true</parameters>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.5.3</version>
+                    <configuration>
+                        <excludedGroups>${excludedTestGroups}</excludedGroups>
+                    </configuration>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.4.2</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-resources-plugin</artifactId>
+                    <version>3.3.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-install-plugin</artifactId>
+                    <version>3.1.4</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-clean-plugin</artifactId>
+                    <version>3.4.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.codehaus.mojo</groupId>
+                    <artifactId>exec-maven-plugin</artifactId>
+                    <version>3.5.0</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>3.5.0</version>
+                <executions>
+                    <execution>
+                        <id>enforce-host-alignment</id>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[17,)</version>
+                                </requireJavaVersion>
+                                <requireMavenVersion>
+                                    <version>[3.9,)</version>
+                                </requireMavenVersion>
+                                <dependencyConvergence/>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <message>Dependency not allowed by the host-application alignment rules (see root pom.xml).</message>
+                                    <excludes>
+                                        <!-- plain Spring only -->
+                                        <exclude>org.springframework.boot:*</exclude>
+                                        <!-- Jakarta only -->
+                                        <exclude>javax.servlet:*</exclude>
+                                        <exclude>javax.servlet.jsp:*</exclude>
+                                        <exclude>javax.annotation:javax.annotation-api</exclude>
+                                        <!-- JDK HTTP client only -->
+                                        <exclude>com.squareup.okhttp3:*</exclude>
+                                        <exclude>dev.langchain4j:langchain4j-http-client-okhttp</exclude>
+                                        <exclude>dev.langchain4j:langchain4j-http-client-apache</exclude>
+                                        <!-- exactly one langchain4j-core, at the pinned version -->
+                                        <exclude>dev.langchain4j:langchain4j-core</exclude>
+                                        <!-- exactly one Jackson 2 line, at the pinned version -->
+                                        <exclude>com.fasterxml.jackson.core:jackson-core</exclude>
+                                        <exclude>com.fasterxml.jackson.core:jackson-databind</exclude>
+                                        <!-- Jackson 3 at the pinned version -->
+                                        <exclude>tools.jackson.core:*</exclude>
+                                        <!-- Netty, if present at all, at the pinned version -->
+                                        <exclude>io.netty:*</exclude>
+                                    </excludes>
+                                    <includes>
+                                        <include>dev.langchain4j:langchain4j-core:${langchain4j.version}</include>
+                                        <include>com.fasterxml.jackson.core:jackson-core:${jackson2.version}</include>
+                                        <include>com.fasterxml.jackson.core:jackson-databind:${jackson2.version}</include>
+                                        <include>tools.jackson.core:*:${jackson3.version}</include>
+                                        <include>io.netty:*:${netty.version}</include>
+                                    </includes>
+                                </bannedDependencies>
+                                <banDuplicatePomDependencyVersions/>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <!-- mvn verify -Pllm : runs ONLY the @Tag("llm") integration tests against a live model -->
+        <profile>
+            <id>llm</id>
+            <properties>
+                <excludedTestGroups>none</excludedTestGroups>
+            </properties>
+            <build>
+                <pluginManagement>
+                    <plugins>
+                        <plugin>
+                            <groupId>org.apache.maven.plugins</groupId>
+                            <artifactId>maven-surefire-plugin</artifactId>
+                            <configuration>
+                                <groups>llm</groups>
+                            </configuration>
+                        </plugin>
+                    </plugins>
+                </pluginManagement>
+            </build>
+        </profile>
+    </profiles>
+</project>
