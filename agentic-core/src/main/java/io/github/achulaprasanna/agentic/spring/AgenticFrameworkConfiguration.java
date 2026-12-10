@@ -29,6 +29,8 @@ import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
 import java.time.Clock;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
+import io.github.achulaprasanna.agentic.tool.ObjectToolSource;
+import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import io.github.achulaprasanna.agentic.tool.ToolSource;
@@ -43,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.Set;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -72,6 +75,7 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.memory.idle-timeout   = 2h       (0 = keep until AgenticAssistant.endConversation)
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
+ * agentic.tools.scan-beans       = true     (false: only the framework's tools and ToolSource beans)
  * agentic.skills.location        = classpath:/skills/
  * agentic.envelope.max-tokens    = 800
  * agentic.envelope.repair-retries = 2
@@ -247,13 +251,22 @@ public class AgenticFrameworkConfiguration {
 
 
     /**
-     * Every tool agents may select: {@code @Tool} methods of Spring beans, plus any {@link ToolSource} beans the
-     * host registers.
+     * Every tool agents may select: the framework's own tools, {@code @Tool} methods of Spring beans (unless
+     * {@code agentic.tools.scan-beans=false}), plus any {@link ToolSource} beans the host registers.
      */
     @Bean
-    public ToolCatalog agenticToolCatalog(ListableBeanFactory beanFactory) {
+    public ToolCatalog agenticToolCatalog(
+            Environment env,
+            ListableBeanFactory beanFactory,
+            ConversationHistoryTools agenticConversationHistoryTools) {
         List<ToolSource> sources = new ArrayList<>();
-        sources.add(new BeanToolSource(beanFactory));
+        // the framework's own tools, whatever the scan setting
+        sources.add(new ObjectToolSource("agentic-framework", List.of(agenticConversationHistoryTools)));
+        if (env.getProperty("agentic.tools.scan-beans", Boolean.class, true)) {
+            sources.add(new BeanToolSource(beanFactory, Set.of("agenticConversationHistoryTools")));
+        } else {
+            LOG.info("agentic.tools.scan-beans=false: @Tool beans are not scanned; tools come from ToolSource beans");
+        }
         sources.addAll(beanFactory.getBeansOfType(ToolSource.class).values());
         return new ToolCatalog(sources);
     }
@@ -296,6 +309,7 @@ public class AgenticFrameworkConfiguration {
                 agentDefinitionSource,
                 () -> SkillLibrary.load(skillLocations, classLoader),
                 () -> beanFactory.getBeansOfType(CustomAgent.class),
+                () -> beanFactory.getBeanProvider(ToolAccessPolicy.class).orderedStream().toList(),
                 agenticModelRegistry,
                 agenticToolCatalog,
                 agenticSupervisorContextRenderer,

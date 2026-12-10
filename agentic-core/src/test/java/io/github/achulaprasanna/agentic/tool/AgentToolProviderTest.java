@@ -13,6 +13,11 @@ import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.invocation.InvocationContext;
+import io.github.achulaprasanna.agentic.context.RequestContext;
+import io.github.achulaprasanna.agentic.support.TestUsers;
+import dev.langchain4j.agentic.scope.AgenticScope;
+import dev.langchain4j.agentic.scope.DefaultAgenticScope;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -105,5 +110,72 @@ class AgentToolProviderTest {
 
         assertThat(ToolErrorHandlers.hallucinatedToolName().apply(call("abc_fly_to_moon", "{}")).text())
                 .contains("\"code\":\"unknown_tool\"").contains("abc_fly_to_moon");
+    }
+
+    // ---- ToolAccessPolicy ----
+
+    private static ToolProviderRequest requestFor(RequestContext caller) {
+        AgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        if (caller != null) {
+            scope.writeState(RequestContext.SCOPE_KEY, caller);
+        }
+        return ToolProviderRequest.builder()
+                .invocationContext(InvocationContext.builder()
+                        .managedParameters(Map.of(AgenticScope.class, scope))
+                        .build())
+                .userMessage(UserMessage.from("hi"))
+                .build();
+    }
+
+    private List<String> offered(ToolProviderRequest request, ToolAccessPolicy... policies) {
+        return new AgentToolProvider("gamma", catalog, projectTools, new ToolSettings(2000, 5), 5,
+                        new OpenAiTokenCountEstimator("gpt-4o"), List.of(policies))
+                .provideTools(request).tools().keySet().stream().map(ToolSpecification::name).toList();
+    }
+
+    private static final RequestContext PAT = TestUsers.request("c1");
+
+    @Test
+    void withoutPoliciesEverySelectedToolIsOffered() {
+        assertThat(offered(requestFor(null))).containsExactly("abc_get_project", "abc_get_project_report");
+    }
+
+    @Test
+    void aPolicyNarrowsTheToolsForTheCaller() {
+        List<String> seen = new ArrayList<>();
+        ToolAccessPolicy onlyProject = (agent, selected, caller) -> {
+            seen.add(agent + ":" + caller.user().userId() + ":" + selected.size());
+            return selected.stream().filter(t -> t.name().equals("abc_get_project")).toList();
+        };
+
+        assertThat(offered(requestFor(PAT), onlyProject)).containsExactly("abc_get_project");
+        assertThat(seen).containsExactly("gamma:pat:2");
+    }
+
+    @Test
+    void policiesApplyInTurnAndCanOnlyRemove() {
+        CatalogTool foreign = catalog.tools().stream()
+                .filter(t -> t.name().equals("abc_search_timesheets")).findFirst().orElseThrow();
+        ToolAccessPolicy tryToAdd = (agent, selected, caller) -> {
+            List<CatalogTool> more = new ArrayList<>(selected);
+            more.add(foreign); // not selected for gamma: ignored
+            return more;
+        };
+        ToolAccessPolicy dropReport = (agent, selected, caller) ->
+                selected.stream().filter(t -> !t.name().endsWith("_report")).toList();
+
+        assertThat(offered(requestFor(PAT), tryToAdd, dropReport)).containsExactly("abc_get_project");
+    }
+
+    @Test
+    void policiesFailClosed() {
+        ToolAccessPolicy all = (agent, selected, caller) -> selected;
+        ToolAccessPolicy broken = (agent, selected, caller) -> {
+            throw new IllegalStateException("grant service down");
+        };
+
+        assertThat(offered(requestFor(null), all)).as("no caller").isEmpty();
+        assertThat(offered(requestFor(PAT), broken)).as("policy failed").isEmpty();
+        assertThat(offered(requestFor(PAT), (agent, selected, caller) -> null)).as("null result").isEmpty();
     }
 }

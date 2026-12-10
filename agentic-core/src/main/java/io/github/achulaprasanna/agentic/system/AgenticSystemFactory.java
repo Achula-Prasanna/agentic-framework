@@ -9,6 +9,7 @@ import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
+import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import dev.langchain4j.model.TokenCountEstimator;
@@ -45,6 +46,7 @@ public class AgenticSystemFactory {
     private final DefinitionSource definitions;
     private final Supplier<SkillLibrary> skills;
     private final Supplier<Map<String, CustomAgent>> customAgents;
+    private final Supplier<List<ToolAccessPolicy>> toolAccessPolicies;
     private final ModelRegistry models;
     private final ToolCatalog tools;
     private final SupervisorContextRenderer renderer;
@@ -56,6 +58,7 @@ public class AgenticSystemFactory {
             DefinitionSource definitions,
             Supplier<SkillLibrary> skills,
             Supplier<Map<String, CustomAgent>> customAgents,
+            Supplier<List<ToolAccessPolicy>> toolAccessPolicies,
             ModelRegistry models,
             ToolCatalog tools,
             SupervisorContextRenderer renderer,
@@ -65,6 +68,7 @@ public class AgenticSystemFactory {
         this.definitions = definitions;
         this.skills = skills;
         this.customAgents = customAgents;
+        this.toolAccessPolicies = toolAccessPolicies;
         this.models = models;
         this.tools = tools;
         this.renderer = renderer;
@@ -101,7 +105,8 @@ public class AgenticSystemFactory {
                         skillLibrary,
                         settings.envelope(),
                         settings.memory(),
-                        new SpecialistContext(specialistContext, clock))
+                        new SpecialistContext(specialistContext, clock),
+                        toolAccessPolicies.get())
                 .build(defs);
         return system.with(skillLibrary, summaryPrompt,
                 sequence + "-" + fingerprint(defs, skillLibrary, specialistContext, summaryPrompt));

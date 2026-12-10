@@ -19,6 +19,7 @@ import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.guardrail.OutputGuardrailException;
 import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import io.github.achulaprasanna.agentic.tool.AgentToolProvider;
+import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.tool.CatalogTool;
 import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
@@ -62,6 +63,7 @@ public class AgenticSystemBuilder {
     private final EnvelopeSettings envelope;
     private final MemorySettings memory;
     private final SpecialistContext specialistContext;
+    private final List<ToolAccessPolicy> toolAccessPolicies;
 
     /**
      * @param customAgents   {@link CustomAgent} beans keyed by bean name
@@ -71,6 +73,7 @@ public class AgenticSystemBuilder {
      * @param envelope       size cap and repair retries of specialist envelopes
      * @param memory         the planner memory window
      * @param specialistContext appends the user's date, time zone and locale to specialist prompts
+     * @param toolAccessPolicies narrow each specialist's tools to the current caller, on every call
      */
     public AgenticSystemBuilder(
             ModelRegistry models,
@@ -82,7 +85,8 @@ public class AgenticSystemBuilder {
             SkillLibrary skills,
             EnvelopeSettings envelope,
             MemorySettings memory,
-            SpecialistContext specialistContext) {
+            SpecialistContext specialistContext,
+            List<ToolAccessPolicy> toolAccessPolicies) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
@@ -93,6 +97,7 @@ public class AgenticSystemBuilder {
         this.envelope = envelope;
         this.memory = memory;
         this.specialistContext = specialistContext;
+        this.toolAccessPolicies = List.copyOf(toolAccessPolicies);
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -243,7 +248,8 @@ public class AgenticSystemBuilder {
         }
         int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
         if (d.tools() != null) {
-            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator));
+            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator,
+                    toolAccessPolicies));
             if (d.tools().search()) {
                 b.toolSearchStrategy(new SimpleToolSearchStrategy());
             }

@@ -115,6 +115,7 @@ it exists:
 | `agentic.skills.location` | `classpath:/skills/` |
 | `agentic.tools.max-result-tokens` | `2000` |
 | `agentic.tools.max-calls` | `5` (per specialist call; `limits.maxToolCalls` per agent) |
+| `agentic.tools.scan-beans` | `true` (`false`: tools only from `ToolSource` beans, plus the framework's own) |
 | `agentic.envelope.max-tokens` | `800` |
 | `agentic.envelope.repair-retries` | `2` |
 
@@ -242,6 +243,15 @@ limits:
 - Results above `abc.maxResultTokens` (default `agentic.tools.max-result-tokens` = 2000) are replaced by a
   `truncated` marker asking for narrower filters. Past `maxToolCalls` the model is told to answer with what it has.
 - Startup logs which tools each agent gets, tools no agent selects, and selectors that match nothing.
+
+**Tools from elsewhere.** A host whose tools live in its own runtime (an internal tool catalog, an MCP server)
+registers a `ToolSource` bean that lists them as LangChain4j `ToolSpecification`s, with the `abc.*` keys in their
+metadata, and executes them through that runtime. Set `agentic.tools.scan-beans=false` if the same tools also exist
+as `@Tool` beans, so they are not catalogued twice. The framework's own recall tools are always there.
+
+**Per-caller access.** A `ToolAccessPolicy` bean narrows each specialist's tools to what the current caller may use,
+on every call (`permitted(agentId, selectedTools, requestContext)`). It can only remove tools, several policies
+apply in `@Order`, and it fails closed: no caller or a failing policy means no tools for that call.
 
 ## Add a skill
 

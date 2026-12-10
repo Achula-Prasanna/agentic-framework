@@ -96,6 +96,7 @@ Considered but not used:
 | `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
 | `FileSystemDefinitionSource`, `CompositeDefinitionSource`, `PromptFragments` | Our definition format, so our sources; one prompt lookup chain shared by all sources (disk → classpath → framework defaults). |
 | `AgenticSystemFactory`, `AgenticSystemHolder`, `DefinitionWatcher` | LangChain4j's supervisor has fixed sub-agents (limitation 4); a new graph is built and swapped atomically. `WatchService` + debounce is plain JDK. |
+| `ToolAccessPolicy`, `ObjectToolSource`, `agentic.tools.scan-beans` | LangChain4j's `ToolProvider` receives the call context but has no notion of caller permissions; a host needs to narrow tools per caller and to bring tools from its own runtime without bean scanning. |
 | `AgenticRuntime`, `HotReload` (bean types) | A library must not publish beans of JDK/LangChain4j types (`Clock`, `TokenCountEstimator`, `AutoCloseable`): a host injecting such a type would fail with two candidates. |
 | Idle-conversation sweeper, `endConversation`, `ConversationTranscript.release` | LangChain4j offers `evictAgenticScope` / `evictChatMemory` but no policy for when; ours ties them to the conversation lifecycle. |
 | `ContextBudget` | No context-assembly budgeting in LangChain4j (`TokenWindowChatMemory` evicts whole messages of one memory; our context is one rendered system-prompt section). |
@@ -496,6 +497,20 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
 
 Open for the Phase 3 discovery: whether our configuration, imported into ABC's context, can see ABC's `@Tool`
 beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only relevant to external clients).
+
+### 9.6 Tool sources and per-caller access
+
+- **Sources.** The catalog is built from: the framework's own tools (`ObjectToolSource` "agentic-framework":
+  conversation recall), `@Tool` beans (`BeanToolSource`, unless `agentic.tools.scan-beans=false`), and every
+  `ToolSource` bean. A host whose tools run in its own runtime (with its own authorization, validation, rate
+  limiting, audit) supplies a `ToolSource` that executes through that runtime and attaches the `abc.*` metadata, and
+  turns bean scanning off so the same tools are not catalogued twice (duplicate names fail startup).
+- **Access.** `ToolAccessPolicy` beans narrow the selection for the current caller in
+  `AgentToolProvider.provideTools`, which LangChain4j calls at the start of every specialist call with the call's
+  `InvocationContext` (from which the `RequestContext` is read). Policies apply in `@Order`, may only remove tools
+  (additions are ignored with a warning) and fail closed (no `RequestContext` or an exception: no tools). A model
+  calling a removed tool gets `unknown_tool`. Startup checks use the unfiltered selection, the upper bound.
+- This is the "by user permissions" narrowing planned in §9.2; Java still never chooses a tool for the model.
 
 ## 10. Skills (Phase 2 step 4)
 

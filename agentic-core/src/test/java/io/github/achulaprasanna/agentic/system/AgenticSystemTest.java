@@ -9,6 +9,11 @@ import io.github.achulaprasanna.agentic.AssistantReply;
 import io.github.achulaprasanna.agentic.context.PageContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
 import io.github.achulaprasanna.agentic.support.TestTools;
+import io.github.achulaprasanna.agentic.tool.CatalogTool;
+import io.github.achulaprasanna.agentic.tool.ToolCatalog;
+import io.github.achulaprasanna.agentic.tool.ObjectToolSource;
+import io.github.achulaprasanna.agentic.tool.ToolSource;
+import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.support.TestUsers;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
@@ -82,6 +87,29 @@ class AgenticSystemTest {
                 {"abc.domain": "project", "abc.sideEffect": "READ"}""")
         public String milestones(@P("the project id") String projectId) {
             return "[]";
+        }
+    }
+
+    static final List<String> POLICY_CALLS = new CopyOnWriteArrayList<>();
+
+    /** A host policy that lets nobody use any tool, recording whom it was asked about. */
+    @Configuration
+    static class DenyAllToolsConfig {
+        @Bean
+        ToolAccessPolicy denyAll() {
+            return (agent, selected, caller) -> {
+                POLICY_CALLS.add(agent + ":" + caller.user().userId());
+                return List.of();
+            };
+        }
+    }
+
+    /** A host that brings its tools through its own ToolSource instead of @Tool beans. */
+    @Configuration
+    static class HostToolSourceConfig {
+        @Bean
+        ToolSource hostTools() {
+            return new ObjectToolSource("host", List.of(new MilestoneTools()));
         }
     }
 
@@ -631,6 +659,45 @@ class AgenticSystemTest {
 
         assertThat(binding.emptySelections()).containsExactly("classpath:/empty-selection-agents/lonely.md");
         assertThat(binding.toolsByAgent()).containsEntry("lonely", List.of());
+    }
+
+    @Test
+    void aToolAccessPolicyDecidesPerCallerWhatTheModelSees() {
+        POLICY_CALLS.clear();
+        start(Map.of(), DenyAllToolsConfig.class);
+        model("default").plan(
+                """
+                {"agentName": "gamma", "arguments": {"task": "health of project 30123"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "I can't look that up."}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                ScriptedChatModel.envelope("complete", "No tools available."));
+
+        ctx.getBean(AgenticAssistant.class).chat(request("c1"), "How is project 30123?");
+
+        assertThat(POLICY_CALLS).containsExactly("gamma:pat");
+        List<ChatRequest> gammaCalls = model("fast").requests();
+        assertThat(gammaCalls.get(0).toolSpecifications()).isEmpty();
+        // calling a tool the policy removed is answered as an unknown tool, and the tool never runs
+        assertThat(toolResults(gammaCalls.get(1))).singleElement().asString().contains("\"code\":\"unknown_tool\"");
+        assertThat(ctx.getBean(TestTools.class).calls).isEmpty();
+        // startup checks still see the full selection
+        assertThat(ctx.getBean(AgenticSystemHolder.class).current().toolBinding().toolsByAgent().get("gamma"))
+                .containsExactly("abc_get_project");
+    }
+
+    @Test
+    void withBeanScanningOffToolsComeFromToolSourcesAndTheFrameworkKeepsItsOwn() {
+        start(Map.of("agentic.tools.scan-beans", "false"), HostToolSourceConfig.class);
+
+        var catalog = ctx.getBean(ToolCatalog.class);
+        assertThat(catalog.tools()).extracting(CatalogTool::name).containsExactlyInAnyOrder(
+                "conversation_search", "conversation_get_turns", "abc_get_project_milestones");
+        assertThat(catalog.tools()).filteredOn(t -> t.name().startsWith("conversation_"))
+                .extracting(CatalogTool::source).containsOnly("agentic-framework");
+        assertThat(ctx.getBean(AgenticSystemHolder.class).current().toolBinding().toolsByAgent().get("gamma"))
+                .containsExactly("abc_get_project_milestones");
     }
 
     @Test
