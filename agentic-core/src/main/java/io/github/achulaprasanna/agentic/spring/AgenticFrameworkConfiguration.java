@@ -142,7 +142,7 @@ public class AgenticFrameworkConfiguration {
 
     /**
      * Recall tools over the current conversation ({@code conversation_search}, {@code conversation_get_turns}), tagged
-     * {@code abc.domain: conversation} for the {@code conversation-history} agent.
+     * {@code domainHint: conversation} for the {@code conversation-history} agent.
      */
     @Bean
     public ConversationHistoryTools agenticConversationHistoryTools(

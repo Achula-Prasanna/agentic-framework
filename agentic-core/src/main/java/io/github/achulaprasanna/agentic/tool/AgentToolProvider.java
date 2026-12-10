@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * The LangChain4j {@link ToolProvider} of one specialist. LangChain4j asks it for tools at the start of every agent
  * call (it is not {@linkplain #isDynamic() dynamic}, so it is not asked again inside the tool loop). Each time, it
- * resolves the agent's {@link ToolSelection} against the {@link ToolCatalog}, lets the {@link ToolAccessPolicy}
+ * takes the {@link ToolCatalog}'s tools in the agent's domains, lets the {@link ToolAccessPolicy}
  * beans narrow it for the current caller, and wraps every remaining tool in a {@link GuardedToolExecutor} that shares
  * one call counter: the agent's tool-call budget is per agent call.
  */
@@ -28,7 +28,7 @@ public class AgentToolProvider implements ToolProvider {
 
     private final String agentId;
     private final ToolCatalog catalog;
-    private final ToolSelection selection;
+    private final Set<String> domains;
     private final ToolSettings settings;
     private final int maxToolCalls;
     private final TokenCountEstimator estimator;
@@ -37,18 +37,18 @@ public class AgentToolProvider implements ToolProvider {
     public AgentToolProvider(
             String agentId,
             ToolCatalog catalog,
-            ToolSelection selection,
+            Set<String> domains,
             ToolSettings settings,
             int maxToolCalls,
             TokenCountEstimator estimator) {
-        this(agentId, catalog, selection, settings, maxToolCalls, estimator, List.of());
+        this(agentId, catalog, domains, settings, maxToolCalls, estimator, List.of());
     }
 
     /** @param policies applied in order on every call; empty = every selected tool */
     public AgentToolProvider(
             String agentId,
             ToolCatalog catalog,
-            ToolSelection selection,
+            Set<String> domains,
             ToolSettings settings,
             int maxToolCalls,
             TokenCountEstimator estimator,
@@ -56,7 +56,7 @@ public class AgentToolProvider implements ToolProvider {
         this.policies = List.copyOf(policies);
         this.agentId = agentId;
         this.catalog = catalog;
-        this.selection = selection;
+        this.domains = Set.copyOf(domains);
         this.settings = settings;
         this.maxToolCalls = maxToolCalls;
         this.estimator = estimator;
@@ -66,15 +66,14 @@ public class AgentToolProvider implements ToolProvider {
     public ToolProviderResult provideTools(ToolProviderRequest request) {
         AtomicInteger calls = new AtomicInteger();
         ToolProviderResult.Builder result = ToolProviderResult.builder();
-        for (CatalogTool tool : permitted(catalog.select(selection), request)) {
-            Integer own = tool.metadata().maxResultTokens();
-            int cap = own != null ? own : settings.maxResultTokens();
-            result.add(tool.specification(), new GuardedToolExecutor(tool, cap, calls, maxToolCalls, estimator));
+        for (CatalogTool tool : permitted(catalog.select(domains), request)) {
+            result.add(tool.specification(),
+                    new GuardedToolExecutor(tool, settings.maxResultTokens(), calls, maxToolCalls, estimator));
         }
         return result.build();
     }
 
-    /** The selection narrowed by every policy for this call's caller; fails closed (no tools) on any doubt. */
+    /** The agent's tools narrowed by every policy for this call's caller; fails closed (no tools) on any doubt. */
     List<CatalogTool> permitted(List<CatalogTool> selected, ToolProviderRequest request) {
         if (policies.isEmpty() || selected.isEmpty()) {
             return selected;
@@ -124,7 +123,7 @@ public class AgentToolProvider implements ToolProvider {
         return agentId;
     }
 
-    public ToolSelection selection() {
-        return selection;
+    public Set<String> domains() {
+        return domains;
     }
 }

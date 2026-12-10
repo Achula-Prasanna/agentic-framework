@@ -7,9 +7,7 @@ description: >
   status or schedules, budgets, or resource capacity and allocation.
 model: fast
 skills: [abc-response-style, timesheet-policies]
-tools:
-  include:
-    - domain: timesheet
+domains: [timesheet]
 outputKey: timeAnswer
 ---
 # Role

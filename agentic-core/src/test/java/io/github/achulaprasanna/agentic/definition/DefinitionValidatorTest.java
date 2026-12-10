@@ -3,8 +3,6 @@ package io.github.achulaprasanna.agentic.definition;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.achulaprasanna.agentic.tool.ToolCriterion;
-import io.github.achulaprasanna.agentic.tool.ToolSelection;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -101,19 +99,24 @@ class DefinitionValidatorTest {
     }
 
     @Test
-    void onlySpecialistsMayHaveToolsOrLimits() {
-        var tools = new ToolSelection(List.of(new ToolCriterion("project", null, null)), List.of(), false);
+    void onlySpecialistsMayHaveDomainsOrLimits() {
         var supervisor = new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "p", "sup.md",
-                tools, null);
+                List.of("project"), null);
         var custom = new AgentDefinition("echo", AgentType.CUSTOM, "e", null, null, "echoBean", "", "echo.md",
                 null, 3);
         var specialist = new AgentDefinition("a", AgentType.SPECIALIST, "a", "default", null, null, "p", "a.md",
-                tools, 3);
+                List.of("project"), 3);
+        var limitsWithoutDomains = new AgentDefinition("b", AgentType.SPECIALIST, "b", "default", null, null, "p",
+                "b.md", null, 3);
 
-        assertThatThrownBy(() -> DefinitionValidator.validate(List.of(supervisor, custom, specialist), PROFILES,
-                        HANDLERS))
-                .hasMessageContaining("sup.md: 'tools' and 'limits' are only allowed for type: specialist")
-                .hasMessageContaining("echo.md: 'tools' and 'limits' are only allowed for type: specialist");
+        assertThatThrownBy(() -> DefinitionValidator.validate(
+                        List.of(supervisor, custom, specialist, limitsWithoutDomains), PROFILES, HANDLERS))
+                .hasMessageContaining("sup.md: 'domains', 'toolSearch' and 'limits' are only allowed for type:"
+                        + " specialist")
+                .hasMessageContaining("echo.md: 'domains', 'toolSearch' and 'limits' are only allowed for type:"
+                        + " specialist")
+                .hasMessageContaining("b.md: 'toolSearch' and 'limits' need 'domains'")
+                .hasMessageNotContaining("a.md:");
     }
 
     @Test

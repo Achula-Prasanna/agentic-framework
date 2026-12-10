@@ -3,10 +3,10 @@ package io.github.achulaprasanna.agentic.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.achulaprasanna.agentic.definition.DefinitionException;
-import io.github.achulaprasanna.agentic.support.TestTools;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolExecutor;
+import io.github.achulaprasanna.agentic.definition.DefinitionException;
+import io.github.achulaprasanna.agentic.support.TestTools;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,17 +24,12 @@ class ToolCatalogTest {
         return new BeanToolSource(factory);
     }
 
-    static ToolSource source(String name, String... toolNamesAndMetadata) {
+    /** A source of tools given as name → metadata, as an MCP server or a host runtime would supply them. */
+    static ToolSource source(String name, Map<String, Map<String, Object>> toolMetadata) {
         Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
-        for (int i = 0; i < toolNamesAndMetadata.length; i += 2) {
-            tools.put(
-                    ToolSpecification.builder()
-                            .name(toolNamesAndMetadata[i])
-                            .description("d")
-                            .metadata(Map.of(ToolMetadata.SIDE_EFFECT, toolNamesAndMetadata[i + 1]))
-                            .build(),
-                    (request, memoryId) -> "ok");
-        }
+        toolMetadata.forEach((tool, metadata) -> tools.put(
+                ToolSpecification.builder().name(tool).description("d").metadata(metadata).build(),
+                (request, memoryId) -> "ok"));
         return new ToolSource() {
             @Override
             public String name() {
@@ -48,94 +43,80 @@ class ToolCatalogTest {
         };
     }
 
+    private static Map<String, Object> readOnly(Object domainHint) {
+        return Map.of(ToolMetadata.DOMAIN_HINT, domainHint, ToolMetadata.READ_ONLY_HINT, true);
+    }
+
     @Test
-    void readsTagsFromTheToolAnnotationMetadata() {
+    void readsDomainHintAndReadOnlyHintFromTheToolAnnotationMetadata() {
         ToolCatalog catalog = new ToolCatalog(List.of(beans(new TestTools())));
 
         CatalogTool project = catalog.tools().stream()
                 .filter(t -> t.name().equals("abc_get_project")).findFirst().orElseThrow();
         assertThat(project.source()).isEqualTo("spring-beans");
-        assertThat(project.metadata().domain()).isEqualTo("project");
-        assertThat(project.metadata().tags()).containsExactly("status");
-        assertThat(project.metadata().sideEffect()).isEqualTo(ToolSideEffect.READ);
-
-        CatalogTool report = catalog.tools().stream()
-                .filter(t -> t.name().equals("abc_get_project_report")).findFirst().orElseThrow();
-        assertThat(report.metadata().maxResultTokens()).isEqualTo(20);
+        assertThat(project.metadata()).isEqualTo(new ToolMetadata(Set.of("project"), true));
     }
 
     @Test
-    void writeToolsAndToolsWithoutASideEffectAreLeftOut() {
+    void onlyToolsWithReadOnlyHintTrueAreAdmitted() {
         ToolCatalog catalog = new ToolCatalog(List.of(beans(new TestTools())));
 
         assertThat(catalog.tools()).extracting(CatalogTool::name)
                 .containsExactlyInAnyOrder("abc_get_project", "abc_get_project_report", "abc_search_timesheets",
                         "abc_untagged_lookup");
-        assertThat(catalog.excludedWriteTools()).containsExactlyInAnyOrder("abc_delete_project", "abc_lookup_code");
+        // readOnlyHint false (with destructiveHint) and a missing readOnlyHint are both left out
+        assertThat(catalog.notReadOnlyTools()).containsExactlyInAnyOrder("abc_delete_project", "abc_lookup_code");
+    }
+
+    @Test
+    void aToolWithSeveralDomainsReachesEveryAgentServingOneOfThem() {
+        ToolCatalog catalog = new ToolCatalog(List.of(source("host", Map.of(
+                "allocation", readOnly(List.of("Resource", "project")),
+                "project_only", readOnly("project"),
+                "budget_only", readOnly("budget"),
+                "no_domain", Map.of(ToolMetadata.READ_ONLY_HINT, true)))));
+
+        assertThat(names(catalog, List.of("project"))).containsExactly("allocation", "project_only");
+        assertThat(names(catalog, List.of("RESOURCE"))).containsExactly("allocation");
+        assertThat(names(catalog, List.of("resource", "budget"))).containsExactly("allocation", "budget_only");
+        assertThat(names(catalog, List.of("hr"))).isEmpty();
+    }
+
+    @Test
+    void mcpStyleHintsPassThroughUnused() {
+        ToolCatalog catalog = new ToolCatalog(List.of(source("mcp", Map.of("lookup", Map.of(
+                ToolMetadata.DOMAIN_HINT, "project", ToolMetadata.READ_ONLY_HINT, true,
+                "idempotentHint", true, "openWorldHint", false, "title-annotation", "Lookup")))));
+
+        assertThat(names(catalog, List.of("project"))).containsExactly("lookup");
     }
 
     @Test
     void duplicateNamesAcrossSourcesFailNamingBothSources() {
-        assertThatThrownBy(() -> new ToolCatalog(List.of(source("a", "abc_x", "READ"), source("b", "abc_x", "READ"))))
+        assertThatThrownBy(() -> new ToolCatalog(List.of(
+                        source("a", Map.of("abc_x", readOnly("project"))),
+                        source("b", Map.of("abc_x", readOnly("project"))))))
                 .isInstanceOf(DefinitionException.class)
                 .hasMessageContaining("tool 'abc_x' is defined twice: by a and by b");
     }
 
     @Test
     void namesMustBeValidForEveryLlmApi() {
-        assertThatThrownBy(() -> new ToolCatalog(List.of(source("a", "project.get", "READ"))))
+        assertThatThrownBy(() -> new ToolCatalog(List.of(source("a", Map.of("project.get", readOnly("project"))))))
                 .isInstanceOf(DefinitionException.class)
                 .hasMessageContaining("tool 'project.get' (a): name must match");
     }
 
     @Test
-    void malformedMetadataFailsNamingTheTool() {
-        assertThatThrownBy(() -> new ToolCatalog(List.of(source("a", "abc_x", "MAYBE"))))
+    void malformedHintsFailNamingTheTool() {
+        assertThatThrownBy(() -> new ToolCatalog(List.of(source("a", Map.of(
+                        "abc_x", Map.of(ToolMetadata.DOMAIN_HINT, 42, ToolMetadata.READ_ONLY_HINT, "yes"))))))
                 .isInstanceOf(DefinitionException.class)
-                .hasMessageContaining("tool 'abc_x' (a): abc.sideEffect must be READ or WRITE, was 'MAYBE'");
+                .hasMessageContaining("tool 'abc_x' (a): domainHint must be a domain or a list of domains")
+                .hasMessageContaining("tool 'abc_x' (a): readOnlyHint must be true or false");
     }
 
-    @Test
-    void selectionsMatchByDomainTagsAndNamePattern() {
-        ToolCatalog catalog = new ToolCatalog(List.of(beans(new TestTools())));
-
-        assertThat(names(catalog, new ToolSelection(List.of(new ToolCriterion("project", null, null)), null, false)))
-                .containsExactly("abc_get_project", "abc_get_project_report");
-        assertThat(names(catalog, new ToolSelection(
-                        List.of(new ToolCriterion(null, Set.of("REPORT", "nothing"), null)), null, false)))
-                .containsExactly("abc_get_project_report");
-        assertThat(names(catalog, new ToolSelection(
-                        List.of(new ToolCriterion(null, null, "abc_*_timesheets")), null, false)))
-                .containsExactly("abc_search_timesheets");
-        // every field of one criterion must match; criteria in 'include' are alternatives
-        assertThat(names(catalog, new ToolSelection(
-                        List.of(new ToolCriterion("project", Set.of("status"), null),
-                                new ToolCriterion("timesheet", null, null)),
-                        List.of(), false)))
-                .containsExactly("abc_get_project", "abc_search_timesheets");
-        assertThat(names(catalog, new ToolSelection(
-                        List.of(new ToolCriterion("project", null, null)),
-                        List.of(new ToolCriterion(null, null, "abc_get_project_rep*")),
-                        false)))
-                .containsExactly("abc_get_project");
-    }
-
-    @Test
-    void aCriterionNeedsAtLeastOneField() {
-        assertThatThrownBy(() -> new ToolCriterion(" ", Set.of(), null))
-                .hasMessageContaining("at least one of 'domain', 'tags' or 'name'");
-        assertThatThrownBy(() -> new ToolSelection(List.of(), List.of(), false))
-                .hasMessageContaining("'tools.include' needs at least one criterion");
-    }
-
-    @Test
-    void namePatternTreatsOnlyTheStarAsSpecial() {
-        assertThat(ToolCriterion.namePattern("abc_get.*").matcher("abc_get.x").matches()).isTrue();
-        assertThat(ToolCriterion.namePattern("abc_get.*").matcher("abc_getXx").matches()).isFalse();
-        assertThat(ToolCriterion.namePattern("*").matcher("anything").matches()).isTrue();
-    }
-
-    private static List<String> names(ToolCatalog catalog, ToolSelection selection) {
-        return catalog.select(selection).stream().map(CatalogTool::name).toList();
+    private static List<String> names(ToolCatalog catalog, List<String> domains) {
+        return catalog.select(domains).stream().map(CatalogTool::name).toList();
     }
 }

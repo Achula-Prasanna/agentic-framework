@@ -32,7 +32,7 @@ class SampleWiringTest {
                     .allSatisfy(d -> assertThat(d.systemPrompt()).contains("NEVER make up data"));
             // every specialist gets the abc_ tools of its domain, and every tool has an agent
             var binding = system.toolBinding();
-            assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(4);
+            assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(5); // incl. resource allocation
             assertThat(binding.toolsByAgent().get("time-specialist")).hasSize(3);
             assertThat(binding.toolsByAgent().get("resource-specialist")).hasSize(3);
             assertThat(binding.toolsByAgent().get("conversation-history"))

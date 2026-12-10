@@ -26,7 +26,7 @@ public class ProjectTools {
             Finds projects by name or id, optionally by status. Returns id, name, status, manager and overall \
             health per project. Use it to find a project's id when the user names a project; the other project \
             tools need the id.""", metadata = """
-            {"abc.domain": "project", "abc.tags": ["search", "status"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "project", "readOnlyHint": true}""")
     public String searchProjects(
             @P(value = "part of the project name or id, e.g. 'Apollo'; omit to list all projects", required = false)
                     String text,
@@ -43,7 +43,7 @@ public class ProjectTools {
     @Tool(name = "abc_get_project", value = """
             Returns one project: description, status, manager, start and finish dates, percent complete and \
             milestones with due dates and status.""", metadata = """
-            {"abc.domain": "project", "abc.tags": ["status", "schedule", "milestones"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "project", "readOnlyHint": true}""")
     public String getProject(@P("the project id, e.g. '30123'") String projectId, AgenticScope scope) {
         String id = required("projectId", projectId);
         return json(gateway.getProject(user(scope), id).orElseThrow(() -> projectNotFound(id)));
@@ -52,7 +52,7 @@ public class ProjectTools {
     @Tool(name = "abc_get_project_tasks", value = """
             Lists a project's tasks with status, assignee, dates and percent complete, optionally only tasks in \
             one status.""", metadata = """
-            {"abc.domain": "project", "abc.tags": ["tasks", "schedule"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "project", "readOnlyHint": true}""")
     public String getProjectTasks(
             @P("the project id, e.g. '30123'") String projectId,
             @P(value = "task status: NOT_STARTED, IN_PROGRESS or COMPLETED; omit for all", required = false)
@@ -69,7 +69,7 @@ public class ProjectTools {
     @Tool(name = "abc_get_project_health", value = """
             Returns a project's health indicators (overall, schedule, cost, issues: GREEN, AMBER or RED), the \
             number of open issues and risks, the project manager's health comment and its date.""", metadata = """
-            {"abc.domain": "project", "abc.tags": ["health", "status", "risks", "issues"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "project", "readOnlyHint": true}""")
     public String getProjectHealth(@P("the project id, e.g. '30123'") String projectId, AgenticScope scope) {
         String id = required("projectId", projectId);
         return json(gateway.getProjectHealth(user(scope), id).orElseThrow(() -> projectNotFound(id)));

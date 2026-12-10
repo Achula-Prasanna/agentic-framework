@@ -16,7 +16,7 @@ it was proposed (version/last-updated). **Stop for approval** of the initial wri
 ## In scope (after approval)
 
 ### 5.1 Write tools never execute directly
-- Tools with `sideEffect: WRITE` return a **PendingAction** instead of executing: id,
+- Tools without `readOnlyHint: true` (MCP's hint; `destructiveHint` raises the confirmation level) return a **PendingAction** instead of executing: id,
   conversation, user, tool name, validated arguments, a human-readable summary/diff
   ("Add 6h to task 'Design' on Apollo for 2026-12-09"), entity links, an entity version
   snapshot, and an expiry time.

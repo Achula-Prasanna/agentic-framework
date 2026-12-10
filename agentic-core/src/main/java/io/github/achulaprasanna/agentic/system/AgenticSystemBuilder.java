@@ -183,23 +183,22 @@ public class AgenticSystemBuilder {
         return ErrorRecoveryResult.throwException();
     }
 
-    /** Logs, and returns for health reporting, which tools each selection matches right now. */
+    /** Logs, and returns for health reporting, which tools each agent's domains reach right now. */
     ToolBindingReport toolBindingReport(List<AgentDefinition> subDefs) {
         Map<String, List<String>> byAgent = new LinkedHashMap<>();
         List<String> empty = new ArrayList<>();
         Set<String> selected = new HashSet<>();
         for (AgentDefinition d : subDefs) {
-            if (d.tools() == null) {
+            if (!d.hasTools()) {
                 continue;
             }
-            List<String> names = tools.select(d.tools()).stream().map(CatalogTool::name).toList();
+            List<String> names = tools.select(d.domains()).stream().map(CatalogTool::name).toList();
             byAgent.put(d.id(), names);
             selected.addAll(names);
             if (names.isEmpty()) {
                 empty.add(d.origin());
-                LOG.warn("{}: the 'tools' selection of agent '{}' matches no tool in the catalog. Check the"
-                        + " domains and tags against the tools' metadata ({} / {}).",
-                        d.origin(), d.id(), ToolMetadata.DOMAIN, ToolMetadata.TAGS);
+                LOG.warn("{}: no tool in the catalog has a {} among the domains {} of agent '{}'.",
+                        d.origin(), ToolMetadata.DOMAIN_HINT, d.domains(), d.id());
             } else {
                 LOG.info("Agent '{}' can use tools {}", d.id(), names);
             }
@@ -210,8 +209,8 @@ public class AgenticSystemBuilder {
                 .sorted()
                 .toList();
         if (!unselected.isEmpty()) {
-            LOG.warn("Tools {} are not selected by any agent; add a matching '{}' or '{}' to the tool, or a"
-                    + " selector to an agent definition.", unselected, ToolMetadata.DOMAIN, ToolMetadata.TAGS);
+            LOG.warn("Tools {} reach no agent: no agent serves one of their domains. Add a {} to the tool, or the"
+                    + " domain to an agent's 'domains'.", unselected, ToolMetadata.DOMAIN_HINT);
         }
         return new ToolBindingReport(byAgent, unselected, empty);
     }
@@ -243,14 +242,15 @@ public class AgenticSystemBuilder {
         if (d.outputKey() != null) {
             b.outputKey(d.outputKey());
         }
-        if (d.tools() == null && agentSkills == null) {
+        if (!d.hasTools() && agentSkills == null) {
             return b.build();
         }
         int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
-        if (d.tools() != null) {
-            b.toolProvider(new AgentToolProvider(d.id(), tools, d.tools(), toolSettings, maxToolCalls, tokenEstimator,
+        if (d.hasTools()) {
+            b.toolProvider(new AgentToolProvider(d.id(), tools, java.util.Set.copyOf(d.domains()), toolSettings,
+                    maxToolCalls, tokenEstimator,
                     toolAccessPolicies));
-            if (d.tools().search()) {
+            if (d.toolSearch()) {
                 b.toolSearchStrategy(new SimpleToolSearchStrategy());
             }
         }

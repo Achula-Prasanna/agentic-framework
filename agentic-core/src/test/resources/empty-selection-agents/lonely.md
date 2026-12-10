@@ -1,10 +1,8 @@
 ---
 id: lonely
 type: specialist
-description: Has a selector that matches nothing.
+description: Serves a domain that no tool has.
 model: fast
-tools:
-  include:
-    - domain: budget
+domains: [budget]
 ---
 Lonely.

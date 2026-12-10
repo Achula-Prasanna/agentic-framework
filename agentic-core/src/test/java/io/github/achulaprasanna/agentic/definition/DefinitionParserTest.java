@@ -3,7 +3,6 @@ package io.github.achulaprasanna.agentic.definition;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import io.github.achulaprasanna.agentic.tool.ToolCriterion;
 import java.util.Map;
 import java.util.Set;
 import java.util.Optional;
@@ -135,20 +134,14 @@ class DefinitionParserTest {
     }
 
     @Test
-    void parsesToolSelectorsAndLimits() {
+    void parsesDomainsToolSearchAndLimits() {
         String md = """
                 ---
-                id: timesheet-specialist
+                id: resource-specialist
                 type: specialist
-                description: Time sheets.
-                tools:
-                  include:
-                    - domain: Timesheet
-                    - tags: approval
-                    - tags: [missing, late]
-                  exclude:
-                    - name: "abc_*_audit"
-                  search: true
+                description: People and capacity.
+                domains: [Resource, project, resource]
+                toolSearch: true
                 limits:
                   maxToolCalls: 3
                 ---
@@ -157,25 +150,21 @@ class DefinitionParserTest {
 
         AgentDefinition d = parser.parse("t.md", md, "agents/t.md");
 
-        assertThat(d.tools().include()).containsExactly(
-                new ToolCriterion("timesheet", null, null),
-                new ToolCriterion(null, Set.of("approval"), null),
-                new ToolCriterion(null, Set.of("missing", "late"), null));
-        assertThat(d.tools().exclude()).containsExactly(new ToolCriterion(null, null, "abc_*_audit"));
-        assertThat(d.tools().search()).isTrue();
+        assertThat(d.domains()).containsExactly("resource", "project"); // lower case, duplicates removed
+        assertThat(d.toolSearch()).isTrue();
         assertThat(d.maxToolCalls()).isEqualTo(3);
+        assertThat(parse("domains: timesheet").domains()).containsExactly("timesheet");
+        assertThat(parse("model: default").domains()).isEmpty();
     }
 
     @Test
-    void rejectsMalformedToolSections() {
-        assertThatThrownBy(() -> parse("tools:\n  include:\n    - domain: project\n  includes: []"))
-                .hasMessageContaining("agents/t.md: unknown field(s) [includes] in 'tools'");
-        assertThatThrownBy(() -> parse("tools:\n  include:\n    - tool: abc_get_project"))
-                .hasMessageContaining("unknown field(s) [tool] in 'tools.include entry'");
-        assertThatThrownBy(() -> parse("tools:\n  exclude:\n    - name: x"))
-                .hasMessageContaining("'tools.include' needs at least one criterion");
-        assertThatThrownBy(() -> parse("tools:\n  include: project"))
-                .hasMessageContaining("'tools.include' must be a list of criteria");
+    void rejectsMalformedDomainSections() {
+        assertThatThrownBy(() -> parse("domains: []"))
+                .hasMessageContaining("agents/t.md: 'domains' must be a domain or a list of domains");
+        assertThatThrownBy(() -> parse("toolSearch: yes please"))
+                .hasMessageContaining("'toolSearch' must be true or false");
+        assertThatThrownBy(() -> parse("tools:\n  include:\n    - domain: project"))
+                .hasMessageContaining("'tools' is not supported: declare the domains the agent serves");
         assertThatThrownBy(() -> parse("limits:\n  maxToolCalls: 0"))
                 .hasMessageContaining("'limits.maxToolCalls' must be a whole number >= 1");
     }

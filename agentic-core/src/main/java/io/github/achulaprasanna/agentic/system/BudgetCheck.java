@@ -29,7 +29,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Supervisor: LangChain4j's planner prompt (measured from its template) + agent cards + supervisor context +
  * planner memory + one envelope + the user's request + the reply. Specialist: its prompt (with skills list and date
- * context) + the task + tool specifications + {@code maxToolCalls} × the largest tool-result cap + the bodies of its
+ * context) + the task + tool specifications + {@code maxToolCalls} × the tool-result cap + the bodies of its
  * skills + one repair round + the reply.
  */
 public final class BudgetCheck {
@@ -79,7 +79,7 @@ public final class BudgetCheck {
                         + (d.isSupervisor()
                                 ? "Lower agentic.context.max-tokens or agentic.memory.planner-max-tokens, or use a"
                                         + " model with a larger window."
-                                : "Lower limits.maxToolCalls or the tools' abc.maxResultTokens, or use a model with"
+                                : "Lower limits.maxToolCalls or agentic.tools.max-result-tokens, or use a model with"
                                         + " a larger window."));
             } else {
                 LOG.info("{} fits model profile '{}': ~{} of {} tokens ({})", d.origin(), d.model(), total,
@@ -121,18 +121,13 @@ public final class BudgetCheck {
         String skillsList = d.skills().isEmpty() ? "" : in.skills().forAgent(d.skills()).formatAvailableSkills();
         parts.put("prompt", tokens(in, d.systemPrompt() + skillsList + in.specialistContextTemplate()) + 30);
         parts.put("task", REQUEST_RESERVE);
-        if (d.tools() != null) {
-            List<CatalogTool> selected = in.tools().select(d.tools());
+        if (d.hasTools()) {
+            List<CatalogTool> selected = in.tools().select(d.domains());
             parts.put("tool specs", selected.stream()
                     .mapToInt(t -> tokens(in, t.specification().toString()))
                     .sum());
             int maxCalls = d.maxToolCalls() != null ? d.maxToolCalls() : in.toolSettings().maxToolCalls();
-            int largest = selected.stream()
-                    .mapToInt(t -> t.metadata().maxResultTokens() != null
-                            ? t.metadata().maxResultTokens()
-                            : in.toolSettings().maxResultTokens())
-                    .max()
-                    .orElse(0);
+            int largest = selected.isEmpty() ? 0 : in.toolSettings().maxResultTokens();
             parts.put("tool results " + maxCalls + "x" + largest, maxCalls * largest);
         }
         if (!d.skills().isEmpty()) {

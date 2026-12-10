@@ -214,39 +214,40 @@ server supports JSON-schema response formats; otherwise the JSON is requested in
 
 ## Give an agent tools (no tool names in definitions)
 
-Tools are LangChain4j `@Tool` methods on Spring beans (ABC's embedded `abc_…` tools, or ours). Each tool tags
-itself in `metadata`; agents select tools by tag, so a new tagged tool reaches the right agent with no edit:
+Tools are LangChain4j `@Tool` methods on Spring beans, or tools from a `ToolSource` (e.g. an MCP server). Each tool
+says which domain(s) it belongs to with `domainHint`, and whether it only reads with MCP's standard `readOnlyHint`:
 
 ```java
-@Tool(name = "abc_get_project", value = "Returns one project by id.", metadata = """
-        {"abc.domain": "project", "abc.tags": ["status"], "abc.sideEffect": "READ", "abc.maxResultTokens": 1500}""")
-public String getProject(@P("the project id") String projectId, AgenticScope scope) { ... }
+@Tool(name = "abc_get_resource_allocation", value = "Returns one person's allocation per month.", metadata = """
+        {"domainHint": ["resource", "project"], "readOnlyHint": true}""")
+public String getResourceAllocation(@P("the resource id") String resourceId, ..., AgenticScope scope) { ... }
 ```
 
+Each specialist declares the domains it serves and gets every tool in any of them, so a new tool with a matching
+domain reaches the right agents with no edit, and a tool with several domains reaches several agents:
+
 ```yaml
-tools:
-  include:
-    - domain: project          # every field in one entry must match; entries are alternatives
-    - tags: [timesheet]
-  exclude:
-    - name: "abc_get_project_audit*"
-  search: false               # true: LangChain4j tool search instead of listing every tool
+domains: [resource]            # a domain or a list of domains
+toolSearch: false             # true: LangChain4j tool search instead of listing every tool
 limits:
   maxToolCalls: 5             # default agentic.tools.max-calls
 ```
 
-- Only `READ` tools are exposed. A tool without `abc.sideEffect` counts as `WRITE` and is left out (warning).
+- Only tools with `readOnlyHint: true` are exposed; a missing hint counts as not read-only (as in the MCP
+  specification) and the tool is left out (warning). MCP's other hints pass through unused.
+- An MCP server can't send `domainHint` as an annotation (LangChain4j keeps only the standard ones): put it in the
+  tool's `_meta`, which LangChain4j copies into the same metadata.
 - Declare tool beans with their concrete type, or they are not found.
 - A tool reads the current user with an `AgenticScope` parameter: `scope.readState(RequestContext.SCOPE_KEY, null)`.
 - Throw `ToolFailure(code, message)` for errors the model may see ("project 999 does not exist"). Any other
   exception reaches the model only as `internal_error`.
-- Results above `abc.maxResultTokens` (default `agentic.tools.max-result-tokens` = 2000) are replaced by a
-  `truncated` marker asking for narrower filters. Past `maxToolCalls` the model is told to answer with what it has.
-- Startup logs which tools each agent gets, tools no agent selects, and selectors that match nothing.
+- Results above `agentic.tools.max-result-tokens` (2000) are replaced by a `truncated` marker asking for narrower
+  filters. Past `maxToolCalls` the model is told to answer with what it has.
+- Startup logs which tools each agent gets, tools that reach no agent, and agents whose domains have no tool.
 
 **Tools from elsewhere.** A host whose tools live in its own runtime (an internal tool catalog, an MCP server)
-registers a `ToolSource` bean that lists them as LangChain4j `ToolSpecification`s, with the `abc.*` keys in their
-metadata, and executes them through that runtime. Set `agentic.tools.scan-beans=false` if the same tools also exist
+registers a `ToolSource` bean that lists them as LangChain4j `ToolSpecification`s, with `domainHint` and `readOnlyHint` in
+their metadata, and executes them through that runtime. Set `agentic.tools.scan-beans=false` if the same tools also exist
 as `@Tool` beans, so they are not catalogued twice. The framework's own recall tools are always there.
 
 **Per-caller access.** A `ToolAccessPolicy` bean narrows each specialist's tools to what the current caller may use,

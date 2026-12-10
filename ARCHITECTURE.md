@@ -85,7 +85,7 @@ Considered but not used:
 | `AgenticAssistant` timeout | LangChain4j has no wall-clock limit for a whole supervisor run, only per-HTTP-request model timeouts. |
 | `AgenticFrameworkConfiguration`, `@EnableAgenticFramework` | No plain-Spring integration (only Boot starters, which are excluded). |
 | `ToolSource`, `BeanToolSource` | LangChain4j scans tools only from objects handed to `AiServices.tools(...)`; there is no Spring bean scan and no common interface for "a supplier of specs + executors" that MCP could implement later. |
-| `ToolCatalog`, `ToolMetadata`, `ToolSelection`, `ToolCriterion` | LangChain4j has no tag-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
+| `ToolCatalog`, `ToolMetadata` | LangChain4j has no domain-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
 | `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
 | `agentic-abc`: `ProjectGateway`, `TimeGateway`, `ResourceGateway`, `Page`/`PageRequest`, `MockAbcGateway`, `ProjectTools`/`TimeTools`/`ResourceTools` | ABC-specific, not a LangChain4j concern. A separate module keeps `agentic-core` generic; the tools are plain LangChain4j `@Tool` beans. |
 | `SkillLibrary` | LangChain4j loads skills but doesn't validate names/descriptions, check references from definitions, or read a location setting. Folders are loaded one by one (`loadSkill`) because `loadSkills` fails without naming the bad skill and reads only one classpath root. |
@@ -402,49 +402,47 @@ for budgeting.
 Agents never list tools by name. A hard-coded list can't follow a tool set that grows outside our code (ABC's
 embedded tools today, MCP servers later). Tools describe themselves; agents select by description.
 
-### 9.1 Tools carry tags in LangChain4j's own metadata
+### 9.1 Tools declare their domains; read-only comes from MCP's hint
 
-`@Tool(metadata = "{…json…}")` is parsed into `ToolSpecification.metadata()` (`ToolSpecifications.getMetadata`)
-and is **not** sent to the LLM by default, so our keys stay private. ABC's embedded tools are already written
-with `@Tool`; their authors add:
+*Revised 2026-12-10: the earlier `abc.domain` / `abc.tags` / `abc.sideEffect` / `abc.maxResultTokens` keys and the
+include/exclude selectors were replaced by the two keys below.*
+
+`@Tool(metadata = "{…json…}")` is parsed into `ToolSpecification.metadata()` (`ToolSpecifications.getMetadata`) and is
+**not** sent to the LLM by default. LangChain4j's MCP client fills the same map from an MCP tool: the standard
+annotations under their own names (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`,
+`McpToolMetadataKeys`) and every `_meta` entry as is; unknown annotations are dropped. The framework reads two keys:
 
 ```java
-@Tool(name = "abc_get_project_health",
-      value = "Returns schedule, cost and issue health indicators for one project…",
+@Tool(name = "abc_get_resource_allocation",
+      value = "Returns one person's capacity and allocated hours per month…",
       metadata = """
-        {"abc.domain": "project", "abc.tags": ["health", "status"], "abc.sideEffect": "READ",
-         "abc.maxResultTokens": 1500}""")
+        {"domainHint": ["resource", "project"], "readOnlyHint": true}""")
 ```
 
-| Key | Meaning | Default |
+| Key | Meaning | Missing |
 |---|---|---|
-| `abc.domain` | the module the tool belongs to (`project`, `timesheet`, `resource`, …) | none: the tool is catalogued but selected by no agent unless a name or tag selector matches |
-| `abc.tags` | finer topics | `[]` |
-| `abc.sideEffect` | `READ` or `WRITE` | `WRITE` (safe default); Phase 2 refuses WRITE tools |
-| `abc.maxResultTokens` | result cap for this tool | `agentic.tools.max-result-tokens` |
+| `domainHint` | the domain, or list of domains, the tool belongs to (`project`, `resource`, …; case-insensitive). Not an MCP standard annotation: an MCP server puts it in `_meta`. | the tool reaches no agent (startup warning) |
+| `readOnlyHint` | MCP's standard hint. Only `true` is admitted until confirmed write actions exist (Phase 5). | not read-only, as in the MCP specification: left out (startup warning) |
 
-An MCP server would deliver the same keys through `_meta`, which the LangChain4j MCP client copies into the same
-`ToolSpecification.metadata()` (`ToolSpecificationHelper.processMcpToolMetadata`), and the side effect through the
-standard `readOnlyHint` / `destructiveHint` annotations.
+`destructiveHint`, `idempotentHint` and `openWorldHint` pass through unused (Phase 5 can use `destructiveHint` for
+how strongly to confirm). Every result is capped by `agentic.tools.max-result-tokens`; there is no per-tool cap.
 
-### 9.2 Agents select
+### 9.2 Agents declare the domains they serve
 
 ```yaml
-tools:
-  include:
-    - domain: project
-    - tags: [timesheet]
-  exclude:
-    - name: "abc_get_project_audit*"
-  search: false      # true: LangChain4j toolSearchStrategy instead of exposing every match
+domains: [resource]   # a string or a list
+toolSearch: false     # true: LangChain4j toolSearchStrategy instead of exposing every tool
+limits:
+  maxToolCalls: 5
 ```
 
-- Per agent, a LangChain4j `ToolProvider` resolves the selector against the `ToolCatalog` on each call, so a new
-  matching tool reaches the agent with no definition change and no graph rebuild.
-- Java only narrows the set (by selector now, by user permissions in Phase 6). The specialist's LLM chooses the
-  tool and its arguments.
-- Startup logs (and `/health` reports from Phase 3) tools that no agent selects and selectors that match nothing,
-  naming the definition file. These are warnings: a missing tag or an empty domain must be visible, not fatal.
+- An agent gets every catalog tool whose `domainHint` shares a domain with its `domains`, so a tool with several
+  domains reaches several agents. Resolved on every call, so a new tool with a matching domain reaches the agent with
+  no definition change and no graph rebuild.
+- Java only narrows the set (by domain, and per caller with `ToolAccessPolicy`, §9.6). The specialist's LLM chooses the
+  tool and its arguments. Supervisor routing still uses agent descriptions; domains decide tools only.
+- Startup logs (and `/health` reports from Phase 3) tools that reach no agent and agents whose domains have no tool,
+  naming the definition file. These are warnings, not failures.
 - Result caps, the truncation marker, structured errors and `maxToolCalls` apply to every tool through one executor
   wrapper.
 
@@ -461,11 +459,10 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
 ### 9.4 As built (Phase 2 step 2)
 
 - Catalog build fails startup (naming tool and source) for: an invalid name, a duplicate name, malformed metadata
-  (`abc.sideEffect` other than READ/WRITE, non-string domain, non-list tags, non-positive `abc.maxResultTokens`).
-  WRITE tools and tools without a side effect are left out with one warning.
-- Criterion semantics: inside one criterion every set field must match (AND); `tags` matches if any tag matches;
-  the `include` list is OR; `exclude` removes. Values are case-insensitive; in `name`, only `*` is special.
-- `tools:` and `limits:` are allowed on specialists only (validator).
+  (`domainHint` not a string or list of strings, `readOnlyHint` not a boolean). Tools without `readOnlyHint: true`
+  are left out with one warning.
+- `domains:`, `toolSearch:` and `limits:` are allowed on specialists only, and `toolSearch`/`limits` need `domains`
+  (validator). A definition still using `tools:` fails with a message pointing to `domains:`.
 - Tool problems reach the model as `{"error": {"code", "tool", "message", "hint"}}` with codes `not_found` etc. (from
   `ToolFailure`), `internal_error` (any other exception; details only in the log), `invalid_arguments`,
   `unknown_tool`, `tool_budget_exhausted`. An oversized result is replaced by `{"truncated": true, …, "hint"}`.
@@ -482,8 +479,9 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
 
 ### 9.5 The abc_ read tools (Phase 2 step 3)
 
-- Ten READ tools in `agentic-abc` (README lists them), tagged `abc.domain` = `project`, `timesheet` or `resource`.
-  Each specialist selects its domain; startup reports no unselected tool.
+- Ten read-only tools in `agentic-abc` (README lists them) with `domainHint` `project`, `timesheet` or `resource`;
+  `abc_get_resource_allocation` has `["resource", "project"]`, so both specialists see it. Each specialist serves its
+  domain; startup reports no tool without an agent.
 - The tools take an `AgenticScope` parameter and read the user with `RequestContext.from(scope)`, which throws
   if there is no context: a tool never runs without a user.
 - Tools only convert arguments, call the gateway and write compact JSON (ISO dates, nulls left out). Paging is
@@ -503,7 +501,7 @@ beans, and whether ABC's MCP server copies `@Tool(metadata)` into `_meta` (only 
 - **Sources.** The catalog is built from: the framework's own tools (`ObjectToolSource` "agentic-framework":
   conversation recall), `@Tool` beans (`BeanToolSource`, unless `agentic.tools.scan-beans=false`), and every
   `ToolSource` bean. A host whose tools run in its own runtime (with its own authorization, validation, rate
-  limiting, audit) supplies a `ToolSource` that executes through that runtime and attaches the `abc.*` metadata, and
+  limiting, audit) supplies a `ToolSource` that executes through that runtime and attaches the `domainHint` / `readOnlyHint` metadata, and
   turns bean scanning off so the same tools are not catalogued twice (duplicate names fail startup).
 - **Access.** `ToolAccessPolicy` beans narrow the selection for the current caller in
   `AgentToolProvider.provideTools`, which LangChain4j calls at the start of every specialist call with the call's
@@ -530,7 +528,7 @@ Skills are instructions an agent pulls in only when it needs them (Anthropic's A
   `maxToolCalls`; `maxToolCallingRoundTrips` is raised by the number of skills so activations can't exhaust it.
 - Sample skills: `abc-response-style` (all three specialists), `project-health-rules` (with
   `references/indicators.md`), `timesheet-policies`. The policies are sample wording, not ABC's rules.
-- Not used: skill-scoped tools (`Skill.toolProviders()`): tools are bound by tags (§9), not by skill. A catalog tool
+- Not used: skill-scoped tools (`Skill.toolProviders()`): tools are bound by domain (§9), not by skill. A catalog tool
   named `activate_skill` or `read_skill_resource` would clash; none exists.
 
 ## 11. Specialist responses (Phase 2 step 5)

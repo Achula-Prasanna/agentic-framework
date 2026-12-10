@@ -3,8 +3,8 @@ package io.github.achulaprasanna.agentic.tool;
 /**
  * Framework-wide tool defaults.
  *
- * @param maxResultTokens default cap on one tool result ({@code agentic.tools.max-result-tokens}); a tool can set
- *                        its own with {@code abc.maxResultTokens}
+ * @param maxResultTokens cap on one tool result ({@code agentic.tools.max-result-tokens}); a larger result is
+ *                        replaced by an explicit truncation marker
  * @param maxToolCalls    default tool-call budget of one agent call ({@code agentic.tools.max-calls}); a definition
  *                        can set its own with {@code limits.maxToolCalls}
  */

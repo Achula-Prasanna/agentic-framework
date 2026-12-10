@@ -14,8 +14,6 @@ import io.github.achulaprasanna.agentic.support.ScriptedModelProvider;
 import io.github.achulaprasanna.agentic.support.TestTools;
 import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
-import io.github.achulaprasanna.agentic.tool.ToolCriterion;
-import io.github.achulaprasanna.agentic.tool.ToolSelection;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
 import java.util.List;
@@ -45,7 +43,7 @@ class BudgetCheckTest {
             new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "Route.", "sup.md");
     private static final AgentDefinition SPECIALIST = new AgentDefinition("gamma", AgentType.SPECIALIST,
             "Answers project questions.", "fast", null, null, "Gamma.", "gamma.md",
-            new ToolSelection(List.of(new ToolCriterion("project", null, null)), List.of(), false), 3,
+            List.of("project"), 3,
             List.of("alpha-rules"));
 
     @Test

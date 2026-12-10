@@ -80,6 +80,9 @@ public final class DefinitionValidator {
                     if (d.handler() != null) {
                         problems.add(o + ": 'handler' is only allowed for type: custom");
                     }
+                    if (!d.hasTools() && (d.toolSearch() || d.maxToolCalls() != null)) {
+                        problems.add(o + ": 'toolSearch' and 'limits' need 'domains' (the agent has no tools)");
+                    }
                     if (d.systemPrompt().contains("{{")) {
                         problems.add(o + ": system prompt contains '{{' after includes were resolved; LangChain4j"
                                 + " would treat it as a template variable (only {{include: name}} is supported)");
@@ -117,8 +120,8 @@ public final class DefinitionValidator {
 
     /** Only LLM specialists call tools and use skills; the supervisor delegates and a custom agent is Java. */
     private static void rejectTools(AgentDefinition d, List<String> problems) {
-        if (d.tools() != null || d.maxToolCalls() != null) {
-            problems.add(d.origin() + ": 'tools' and 'limits' are only allowed for type: specialist");
+        if (d.hasTools() || d.toolSearch() || d.maxToolCalls() != null) {
+            problems.add(d.origin() + ": 'domains', 'toolSearch' and 'limits' are only allowed for type: specialist");
         }
         if (!d.skills().isEmpty()) {
             problems.add(d.origin() + ": 'skills' is only allowed for type: specialist");

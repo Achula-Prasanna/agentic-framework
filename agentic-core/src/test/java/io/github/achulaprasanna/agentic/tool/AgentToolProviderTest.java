@@ -20,6 +20,7 @@ import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class AgentToolProviderTest {
@@ -30,11 +31,12 @@ class AgentToolProviderTest {
 
     private final TestTools testTools = new TestTools();
     private final ToolCatalog catalog = new ToolCatalog(List.of(ToolCatalogTest.beans(testTools)));
-    private final ToolSelection projectTools =
-            new ToolSelection(List.of(new ToolCriterion("project", null, null)), List.of(), false);
+    /** gamma-like agent: the project domain, plus the reporting domain of the over-long report tool. */
+    private final Set<String> projectTools = Set.of("project", "reporting");
 
     private ToolProviderResult provide(int maxToolCalls) {
-        return new AgentToolProvider("gamma", catalog, projectTools, new ToolSettings(2000, 5), maxToolCalls,
+        // result cap 200 tokens: the report tool's ~350-token result is over it, the project tool's is not
+        return new AgentToolProvider("gamma", catalog, projectTools, new ToolSettings(200, 5), maxToolCalls,
                         new OpenAiTokenCountEstimator("gpt-4o"))
                 .provideTools(new ToolProviderRequest("m1", UserMessage.from("hi")));
     }
@@ -58,13 +60,13 @@ class AgentToolProviderTest {
     }
 
     @Test
-    void aResultAboveTheToolsCapIsReplacedByAnExplicitMarker() {
+    void aResultAboveTheCapIsReplacedByAnExplicitMarker() {
         ToolExecutionResult result = executor(provide(5), "abc_get_project_report")
                 .executeWithContext(call("abc_get_project_report", "{\"projectId\":\"1\"}"), CONTEXT);
 
         assertThat(result.resultText())
                 .startsWith("{\"truncated\":true,\"tool\":\"abc_get_project_report\"")
-                .contains("exceeds this tool's limit of 20 tokens")
+                .contains("exceeds this tool's limit of 200 tokens")
                 .contains("narrower filters")
                 .doesNotContain("line of a very long project report");
     }

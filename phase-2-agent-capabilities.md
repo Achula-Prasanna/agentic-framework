@@ -10,24 +10,23 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
 ## In scope
 
 ### 2.1 Tool foundation
-- **Tools are not listed by name in agent definitions** (design: `ARCHITECTURE.md` §9,
-  agreed 2026-12-10). Tools describe themselves with tags in LangChain4j's
-  `@Tool(metadata = "{...}")` attribute, the same way ABC's embedded tools are written:
-  `abc.domain`, `abc.tags`, `abc.sideEffect`, optional `abc.maxResultTokens`.
-- Agent definitions declare a **selector**: `tools: {include: [{domain: project},
-  {tags: [timesheet]}], exclude: [{name: "abc_get_project_audit*"}], search: false}`.
-  A new tool with a matching tag reaches the agent with no definition change.
+- **Tools are not listed by name in agent definitions** (revised 2026-12-10). A tool declares the domain(s) it
+  belongs to with `domainHint` in LangChain4j's `@Tool(metadata = "{...}")` (an MCP tool: in `_meta`), and whether
+  it only reads with MCP's standard `readOnlyHint`. One tool may have several domains.
+- Agent definitions declare the **domains they serve**: `domains: [project]` (optional `toolSearch: true`). An agent
+  gets every tool sharing one of its domains, so a new tool reaches the agents of its domains with no definition
+  change.
 - `ToolSource` SPI → `ToolCatalog`. Phase 2 has one source, `BeanToolSource`, which scans
   `@Tool` beans in the Spring context (our mock tools now, ABC's embedded tools in Phase 3).
   External MCP servers are out of scope; an MCP source can be added later behind the same
   SPI (Phase 7.3) without changing agents or definitions.
-- Per agent, a LangChain4j `ToolProvider` resolves the selector against the catalog on each
-  call. `search: true` uses LangChain4j's `toolSearchStrategy(...)` instead of exposing all
-  matching tools.
+- Per agent, a LangChain4j `ToolProvider` takes the catalog's tools in the agent's domains on
+  each call. `toolSearch: true` uses LangChain4j's `toolSearchStrategy(...)` instead of exposing
+  all of them.
 - Tool names follow ABC's style (`abc_get_project`, `abc_search_timesheets`), valid for
   every LLM API. The catalog rejects duplicate names, naming both sources.
-- Startup logs, and later `/health` reports, tools that no agent selects and selectors that
-  match nothing (a warning naming the definition file, not a failure).
+- Startup logs, and later `/health` reports, tools that reach no agent and agents whose domains
+  have no tool (a warning naming the definition file, not a failure).
 - Tool descriptions are written for the LLM: what it does, when to use it, what the
   arguments mean.
 - Tool results are compact JSON (ids, names, statuses, key dates/amounts). Cap them with a
@@ -39,7 +38,7 @@ at runtime without a restart. Still no ABC, no storage, no HTTP API.
   handling, so the agent can recover or explain. Never throw them at the user.
 - Per-agent `limits.maxToolCalls` enforced (default 5), using LangChain4j's
   `maxSequentialToolsInvocations`.
-- Every tool carries `abc.sideEffect: READ | WRITE` in its metadata. A tool without it is
+- Only tools with `readOnlyHint: true` are admitted; a tool without it is
   treated as WRITE. In this phase only READ tools exist; the catalog refuses WRITE tools
   until Phase 5.
 
@@ -178,9 +177,9 @@ summarizer profile.
 4. Asking about data that doesn't exist gets "not found", not made-up data.
 5. Editing a specialist's `.md` in the watched folder changes behavior with no restart. A
    broken edit keeps the previous graph working and logs the error.
-6. An agent referencing an unknown skill fails validation with the file name. A tool selector
-   that matches no tool logs a warning naming the file. A new tool bean tagged with a selected
-   domain reaches the agent with no definition change (unit test).
+6. An agent referencing an unknown skill fails validation with the file name. An agent whose
+   domains have no tool logs a warning naming the file. A new tool bean with a matching
+   domainHint reaches the agent with no definition change (unit test).
 7. A model without native structured output still produces valid envelopes (fallback path tested).
 8. Unit tests: registry, skills loading/restriction, envelope validation/repair, composite
    source override, reload swap. `@Tag("llm")` routing tests extended with tool cases.

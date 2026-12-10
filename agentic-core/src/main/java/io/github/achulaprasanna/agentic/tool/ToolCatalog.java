@@ -8,21 +8,23 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * All tools the framework may expose, from every {@link ToolSource}, with their framework metadata. Agents never
- * name tools: they {@linkplain ToolSelection select} them by domain, tags or name pattern, and the catalog resolves
- * the selection. Java only narrows the set; the specialist's LLM chooses which tool to call.
+ * All tools the framework may expose, from every {@link ToolSource}, with their metadata. Agents never name tools:
+ * each declares the {@code domains} it serves and gets every tool whose {@code domainHint} shares one of them, so a
+ * tool with several domains reaches several agents. Java only narrows the set; the specialist's LLM chooses which
+ * tool to call.
  *
  * <p>Rules applied when the catalog is built:
  * <ul>
  *   <li>Tool names must be valid for every LLM API ({@code [a-zA-Z0-9_-]{1,64}}) and unique across sources.</li>
  *   <li>Framework metadata must be well-formed ({@link ToolMetadata}).</li>
- *   <li>WRITE tools, including tools that don't declare a side effect, are left out until Phase 5 (confirmed
- *       write actions), with a warning.</li>
+ *   <li>Tools without {@code readOnlyHint: true} are left out until Phase 5 (confirmed write actions), with a
+ *       warning.</li>
  * </ul>
  * The first two fail startup, naming the tool and its source.
  */
@@ -33,7 +35,7 @@ public class ToolCatalog {
     static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
 
     private final Map<String, CatalogTool> tools;
-    private final List<String> excludedWriteTools;
+    private final List<String> notReadOnlyTools;
 
     public ToolCatalog(List<? extends ToolSource> sources) {
         List<String> problems = new ArrayList<>();
@@ -56,7 +58,7 @@ public class ToolCatalog {
                             + source.name());
                     continue;
                 }
-                if (metadata.sideEffect() == ToolSideEffect.WRITE) {
+                if (!metadata.readOnly()) {
                     excluded.add(name);
                     continue;
                 }
@@ -67,12 +69,12 @@ public class ToolCatalog {
             throw new DefinitionException(problems);
         }
         if (!excluded.isEmpty()) {
-            LOG.warn("Tools {} are not available to agents: they declare {}=WRITE or no side effect at all, and"
-                    + " write tools need user confirmation, which arrives in Phase 5. Declare {}=READ on tools"
-                    + " that only read.", excluded, ToolMetadata.SIDE_EFFECT, ToolMetadata.SIDE_EFFECT);
+            LOG.warn("Tools {} are not available to agents: they don't declare {}=true, and tools that change data"
+                    + " need user confirmation, which arrives in Phase 5. Declare {}=true on tools that only read.",
+                    excluded, ToolMetadata.READ_ONLY_HINT, ToolMetadata.READ_ONLY_HINT);
         }
         this.tools = java.util.Collections.unmodifiableMap(byName);
-        this.excludedWriteTools = List.copyOf(excluded);
+        this.notReadOnlyTools = List.copyOf(excluded);
         LOG.info("Tool catalog: {} tool(s) {}", tools.size(), byName.keySet());
     }
 
@@ -81,16 +83,17 @@ public class ToolCatalog {
         return tools.values();
     }
 
-    /** The tools a selection matches, sorted by name. */
-    public List<CatalogTool> select(ToolSelection selection) {
+    /** The tools in any of these domains (case-insensitive), sorted by name. */
+    public List<CatalogTool> select(Collection<String> domains) {
+        Set<String> wanted = domains.stream().map(ToolMetadata::domain).collect(java.util.stream.Collectors.toSet());
         return tools.values().stream()
-                .filter(selection::matches)
+                .filter(t -> t.metadata().domains().stream().anyMatch(wanted::contains))
                 .sorted(java.util.Comparator.comparing(CatalogTool::name))
                 .toList();
     }
 
-    /** Tools left out because they declare (or default to) WRITE. */
-    public List<String> excludedWriteTools() {
-        return excludedWriteTools;
+    /** Tools left out because they don't declare {@code readOnlyHint: true}. */
+    public List<String> notReadOnlyTools() {
+        return notReadOnlyTools;
     }
 }

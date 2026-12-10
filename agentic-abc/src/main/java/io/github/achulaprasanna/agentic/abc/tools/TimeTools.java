@@ -28,7 +28,7 @@ public class TimeTools {
             hours and submission date. Without resourceId it returns the current user's own time sheets, so use \
             it for questions like 'did I submit my time sheet'. A DRAFT time sheet has not been submitted.""",
             metadata = """
-            {"abc.domain": "timesheet", "abc.tags": ["search", "status"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "timesheet", "readOnlyHint": true}""")
     public String searchTimesheets(
             @P(value = "resource id of the person; omit for the current user's own time sheets", required = false)
                     String resourceId,
@@ -48,7 +48,7 @@ public class TimeTools {
     @Tool(name = "abc_get_timesheet", value = """
             Returns one time sheet with its lines (project, task, hours), the approver and, if rejected, the \
             rejection reason.""", metadata = """
-            {"abc.domain": "timesheet", "abc.tags": ["details", "hours"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "timesheet", "readOnlyHint": true}""")
     public String getTimesheet(@P("the time sheet id, e.g. '50002'") String timesheetId, AgenticScope scope) {
         String id = required("timesheetId", timesheetId);
         return json(gateway.getTimesheet(user(scope), id).orElseThrow(() -> notFound(
@@ -58,7 +58,7 @@ public class TimeTools {
     @Tool(name = "abc_get_missing_timesheets", value = """
             Lists the people whose time sheet for one week has not been submitted: status NONE (no time sheet) or \
             DRAFT (started, not submitted), with their manager.""", metadata = """
-            {"abc.domain": "timesheet", "abc.tags": ["missing", "compliance"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "timesheet", "readOnlyHint": true}""")
     public String getMissingTimesheets(
             @P("any date in the week to check (YYYY-MM-DD); weeks start on Monday") String weekStart,
             @P(value = "page size, 1-50, default 20", required = false) Integer limit,

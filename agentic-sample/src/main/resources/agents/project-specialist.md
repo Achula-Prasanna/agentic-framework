@@ -7,9 +7,7 @@ description: >
   capacity and allocation.
 model: fast
 skills: [abc-response-style, project-health-rules]
-tools:
-  include:
-    - domain: project
+domains: [project]
 outputKey: projectAnswer
 ---
 # Role

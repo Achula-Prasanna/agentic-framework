@@ -7,9 +7,7 @@ description: >
   time sheets or hours already logged, or budgets.
 model: fast
 skills: [abc-response-style]
-tools:
-  include:
-    - domain: resource
+domains: [resource]
 outputKey: resourceAnswer
 ---
 # Role

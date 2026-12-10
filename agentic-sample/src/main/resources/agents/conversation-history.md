@@ -6,9 +6,7 @@ description: >
   person or time sheet was discussed, or a detail that is not in the recent turns, summary or entity list. Not for
   ABC data itself.
 model: fast
-tools:
-  include:
-    - domain: conversation
+domains: [conversation]
 limits:
   maxToolCalls: 3
 ---

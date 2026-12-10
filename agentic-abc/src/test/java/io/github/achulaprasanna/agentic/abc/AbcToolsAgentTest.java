@@ -67,7 +67,8 @@ class AbcToolsAgentTest {
         var binding = ctx.getBean(AgenticSystemHolder.class).current().toolBinding();
 
         assertThat(binding.toolsByAgent().get("project-agent")).containsExactly(
-                "abc_get_project", "abc_get_project_health", "abc_get_project_tasks", "abc_search_projects");
+                "abc_get_project", "abc_get_project_health", "abc_get_project_tasks", "abc_get_resource_allocation",
+                "abc_search_projects");
         assertThat(binding.toolsByAgent().get("timesheet-agent")).containsExactly(
                 "abc_get_missing_timesheets", "abc_get_timesheet", "abc_search_timesheets");
         assertThat(binding.toolsByAgent().get("resource-agent")).containsExactly(

@@ -4,11 +4,7 @@ type: specialist
 description: >
   Answers project questions using project tools. Not for time sheets.
 model: fast
-tools:
-  include:
-    - domain: project
-  exclude:
-    - name: "abc_get_project_rep*"
+domains: [project]
 limits:
   maxToolCalls: 2
 ---

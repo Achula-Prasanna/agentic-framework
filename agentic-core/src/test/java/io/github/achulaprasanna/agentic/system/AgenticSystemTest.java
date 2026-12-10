@@ -84,7 +84,7 @@ class AgenticSystemTest {
 
     static class MilestoneTools {
         @Tool(name = "abc_get_project_milestones", value = "Returns a project's milestones.", metadata = """
-                {"abc.domain": "project", "abc.sideEffect": "READ"}""")
+                {"domainHint": "project", "readOnlyHint": true}""")
         public String milestones(@P("the project id") String projectId) {
             return "[]";
         }

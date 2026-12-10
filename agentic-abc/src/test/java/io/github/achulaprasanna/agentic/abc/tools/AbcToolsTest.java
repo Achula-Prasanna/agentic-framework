@@ -11,7 +11,6 @@ import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.CatalogTool;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolFailure;
-import io.github.achulaprasanna.agentic.tool.ToolSideEffect;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.agentic.scope.DefaultAgenticScope;
 import java.time.Clock;
@@ -19,6 +18,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
@@ -46,21 +46,22 @@ class AbcToolsTest {
         beans.addBean("resourceTools", resources);
         ToolCatalog catalog = new ToolCatalog(List.of(new BeanToolSource(beans)));
 
-        Map<String, String> domains = catalog.tools().stream()
-                .collect(Collectors.toMap(CatalogTool::name, t -> t.metadata().domain()));
+        Map<String, Set<String>> domains = catalog.tools().stream()
+                .collect(Collectors.toMap(CatalogTool::name, t -> t.metadata().domains()));
         assertThat(domains).containsOnly(
-                Map.entry("abc_search_projects", "project"),
-                Map.entry("abc_get_project", "project"),
-                Map.entry("abc_get_project_tasks", "project"),
-                Map.entry("abc_get_project_health", "project"),
-                Map.entry("abc_search_timesheets", "timesheet"),
-                Map.entry("abc_get_timesheet", "timesheet"),
-                Map.entry("abc_get_missing_timesheets", "timesheet"),
-                Map.entry("abc_search_resources", "resource"),
-                Map.entry("abc_get_resource_allocation", "resource"),
-                Map.entry("abc_get_overallocated_resources", "resource"));
+                Map.entry("abc_search_projects", Set.of("project")),
+                Map.entry("abc_get_project", Set.of("project")),
+                Map.entry("abc_get_project_tasks", Set.of("project")),
+                Map.entry("abc_get_project_health", Set.of("project")),
+                Map.entry("abc_search_timesheets", Set.of("timesheet")),
+                Map.entry("abc_get_timesheet", Set.of("timesheet")),
+                Map.entry("abc_get_missing_timesheets", Set.of("timesheet")),
+                Map.entry("abc_search_resources", Set.of("resource")),
+                // one tool, two domains: both the resource and the project agent see it
+                Map.entry("abc_get_resource_allocation", Set.of("resource", "project")),
+                Map.entry("abc_get_overallocated_resources", Set.of("resource")));
         assertThat(catalog.tools()).allSatisfy(t -> {
-            assertThat(t.metadata().sideEffect()).isEqualTo(ToolSideEffect.READ);
+            assertThat(t.metadata().readOnly()).isTrue();
             // the scope is injected by LangChain4j, never an argument the model fills in
             assertThat(t.specification().parameters().properties()).doesNotContainKey("scope");
         });

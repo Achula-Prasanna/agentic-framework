@@ -46,33 +46,6 @@
       "type": "string",
       "description": "System prompt (specialist) or supervisor context (supervisor). Supports {{include: name}}."
     },
-    "tools": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "include"
-      ],
-      "description": "Selects catalog tools by their metadata (specialists only). Resolved on every call, so new matching tools are picked up without editing this file.",
-      "properties": {
-        "include": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/toolCriterion"
-          }
-        },
-        "exclude": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/toolCriterion"
-          }
-        },
-        "search": {
-          "type": "boolean",
-          "description": "Expose the tools through LangChain4j tool search instead of all at once."
-        }
-      }
-    },
     "limits": {
       "type": "object",
       "additionalProperties": false,
@@ -100,6 +73,28 @@
           "uniqueItems": true
         }
       ]
+    },
+    "domains": {
+      "description": "The domains the agent serves (specialists only): it gets every tool whose domainHint metadata names one of them. A tool may belong to several domains.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      ]
+    },
+    "toolSearch": {
+      "type": "boolean",
+      "description": "Expose the agent's tools through LangChain4j tool search instead of all at once."
     }
   },
   "allOf": [
@@ -120,13 +115,6 @@
           {
             "not": {
               "required": [
-                "tools"
-              ]
-            }
-          },
-          {
-            "not": {
-              "required": [
                 "limits"
               ]
             }
@@ -142,6 +130,20 @@
             "not": {
               "required": [
                 "skills"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "domains"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "toolSearch"
               ]
             }
           }
@@ -186,13 +188,6 @@
           {
             "not": {
               "required": [
-                "tools"
-              ]
-            }
-          },
-          {
-            "not": {
-              "required": [
                 "limits"
               ]
             }
@@ -203,43 +198,23 @@
                 "skills"
               ]
             }
+          },
+          {
+            "not": {
+              "required": [
+                "domains"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "toolSearch"
+              ]
+            }
           }
         ]
       }
     }
-  ],
-  "$defs": {
-    "toolCriterion": {
-      "type": "object",
-      "additionalProperties": false,
-      "minProperties": 1,
-      "description": "Every field that is set must match: domain = the tool's abc.domain, tags = any of the tool's abc.tags, name = tool name ('*' = any characters).",
-      "properties": {
-        "domain": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tags": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "minLength": 1
-              },
-              "minItems": 1
-            }
-          ]
-        },
-        "name": {
-          "type": "string",
-          "minLength": 1
-        }
-      }
-    }
-  }
+  ]
 }

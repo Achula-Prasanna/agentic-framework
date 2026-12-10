@@ -8,7 +8,7 @@ Phase 2 made the specialists able to do work and the supervisor able to hold a c
 | Step | Delivered |
 |---|---|
 | 1 | `RequestContext` (conversation, `UserContext` with locale and time zone, optional `PageContext`) passed into the AgenticScope every turn |
-| 2 | Tool foundation: `ToolSource` SPI, `BeanToolSource` (`@Tool` beans), `ToolCatalog`; agents select tools by `@Tool(metadata)` tags (`abc.domain`, `abc.tags`), never by name; WRITE/untagged tools refused; result caps with an explicit truncation marker; graceful per-call tool budget; structured tool errors |
+| 2 | Tool foundation: `ToolSource` SPI, `BeanToolSource` (`@Tool` beans), `ToolCatalog`; agents get tools by domain (`domainHint` in the tool's metadata, `domains:` in the agent), never by name; tools without MCP's `readOnlyHint: true` refused; result caps with an explicit truncation marker; graceful per-call tool budget; structured tool errors |
 | 3 | Module `agentic-abc`: `ProjectGateway`/`TimeGateway`/`ResourceGateway` SPI, `MockAbcGateway` on relative-date JSON fixtures, the ten `abc_` read tools with paging |
 | 4 | Skills with `langchain4j-skills` (`SKILL.md`, `activate_skill`, `read_skill_resource`), per-agent subsets, startup validation |
 | 5 | `specialist-response-v1` envelope: JSON schema or prompt fallback per model profile, guardrail repair, `status=error` after exhausted repairs, envelopes returned to the host |
@@ -29,7 +29,7 @@ Tests: 120 in `agentic-core`, 16 in `agentic-abc`, 2 in `agentic-sample` (script
 | 3 | "Did I submit last week's timesheet?" uses user context | Tools read the user from the scope (`AbcToolsTest`); dates reach specialists (`ContextRenderingTest`); end to end: `PhaseTwoLlmTest` (**not run yet**) |
 | 4 | Missing data → "not found", nothing made up | `not_found` reaches the model (`AbcToolsAgentTest`); wording: `PhaseTwoLlmTest` |
 | 5 | Edit in watched folder changes behaviour without restart; broken edit keeps previous graph | `HotReloadTest` |
-| 6 | Unknown skill fails naming the file; empty selector warns naming the file; new tagged tool reaches the agent | `AgenticSystemTest` |
+| 6 | Unknown skill fails naming the file; agent whose domains have no tool warns naming the file; new tool with a matching domain reaches the agent | `AgenticSystemTest` |
 | 7 | Model without structured output still produces valid envelopes | `AgenticSystemTest` (fallback and schema paths) |
 | 8 | Unit tests for registry, skills, envelope, composite override, reload swap; LLM routing tests with tool cases | Done; LLM cases added, **not run yet** |
 | 9 | Turn-2 fact recalled after 10+ turns | `PhaseTwoLlmTest` (**not run yet**); summary and recall tools unit-tested |
@@ -47,8 +47,9 @@ findings about the model, the agent descriptions or the prompts, not about Java.
 
 ## Decisions and why
 
-- **Tools are selected by tags in `@Tool(metadata)`**, not listed in definitions, so tools added to ABC (or later
-  an MCP server) reach the right agent without editing files. Missing `abc.sideEffect` counts as WRITE and is refused.
+- **Tools are bound by domain**: a tool's `domainHint` (one or several domains) against an agent's `domains`, never
+  listed by name, so tools added to ABC (or an MCP server) reach the right agents without editing files. Only tools
+  with MCP's standard `readOnlyHint: true` are admitted; a missing hint counts as not read-only.
 - **ABC-specific code lives in `agentic-abc`**, keeping `agentic-core` a generic framework.
 - **Specialists stay stateless**; the supervisor owns the conversation (orchestrator-worker). Continuity comes from
   memory layers outside the agent graph, which is also why hot reload keeps conversations.
@@ -95,7 +96,7 @@ Recorded in `ARCHITECTURE.md` §4/§6; the main ones:
 1. Can our configuration, imported into ABC's Spring context, see ABC's embedded `@Tool` beans? If yes, our mock
    `abc_…` tools and ABC's must not both be active: the catalog fails on duplicate names by design. Use ABC's
    tools, or keep ours on a real gateway — to be decided in the Phase 3 discovery (`docs/abc-integration-discovery.md`).
-2. Do ABC's embedded tools carry `abc.domain` / `abc.tags` / `abc.sideEffect` metadata, or must it be added there?
+2. Do ABC's embedded tools carry `readOnlyHint` (and can they carry `domainHint`), or must the ABC tool source add them?
 3. Does ABC's MCP server copy `@Tool(metadata)` into `_meta` (only relevant for external clients)?
 4. Should hot reload be on in production ABC, and who may write the override folder?
 5. Which model and context window will ABC use? The budgets (3000 context, 2000 per tool result, 5 calls) should be

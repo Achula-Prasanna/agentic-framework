@@ -18,7 +18,7 @@ public class TestTools {
     public final List<String> calls = new CopyOnWriteArrayList<>();
 
     @Tool(name = "abc_get_project", value = "Returns one project by id.", metadata = """
-            {"abc.domain": "project", "abc.tags": ["status"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "project", "readOnlyHint": true}""")
     public String getProject(@P("the project id") String projectId, AgenticScope scope) {
         RequestContext ctx = scope == null ? null : scope.readState(RequestContext.SCOPE_KEY, null);
         calls.add("abc_get_project:" + projectId + ":" + (ctx == null ? "?" : ctx.user().userId()));
@@ -32,33 +32,33 @@ public class TestTools {
     }
 
     @Tool(name = "abc_get_project_report", value = "Returns the full project report.", metadata = """
-            {"abc.domain": "project", "abc.tags": ["report"], "abc.sideEffect": "READ", "abc.maxResultTokens": 20}""")
+            {"domainHint": "reporting", "readOnlyHint": true}""")
     public String getProjectReport(@P("the project id") String projectId) {
         calls.add("abc_get_project_report:" + projectId);
         return "line of a very long project report. ".repeat(50);
     }
 
     @Tool(name = "abc_search_timesheets", value = "Searches time sheets.", metadata = """
-            {"abc.domain": "timesheet", "abc.sideEffect": "READ"}""")
+            {"domainHint": "timesheet", "readOnlyHint": true}""")
     public String searchTimesheets(@P("period, e.g. 2026-W49") String period) {
         calls.add("abc_search_timesheets:" + period);
         return "[]";
     }
 
     @Tool(name = "abc_delete_project", value = "Deletes a project.", metadata = """
-            {"abc.domain": "project", "abc.sideEffect": "WRITE"}""")
+            {"domainHint": "project", "readOnlyHint": false, "destructiveHint": true}""")
     public String deleteProject(@P("the project id") String projectId) {
-        throw new AssertionError("WRITE tools must never be exposed in Phase 2");
+        throw new AssertionError("tools that are not read-only must never be exposed in Phase 2");
     }
 
-    @Tool(name = "abc_lookup_code", value = "Looks up a code. Declares no side effect.", metadata = """
-            {"abc.domain": "project"}""")
+    @Tool(name = "abc_lookup_code", value = "Looks up a code. Declares no readOnlyHint.", metadata = """
+            {"domainHint": "project"}""")
     public String lookupCode(@P("code") String code) {
-        throw new AssertionError("tools without a side effect are treated as WRITE");
+        throw new AssertionError("tools without readOnlyHint are treated as not read-only");
     }
 
     @Tool(name = "abc_untagged_lookup", value = "A read-only tool nobody selects.", metadata = """
-            {"abc.sideEffect": "READ"}""")
+            {"readOnlyHint": true}""")
     public String untagged(@P("q") String q) {
         return "nothing";
     }

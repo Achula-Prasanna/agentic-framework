@@ -33,7 +33,7 @@ public class ConversationHistoryTools {
             Searches the earlier turns of this conversation (what the user asked, what the assistant answered and \
             which ABC items were named) for words of the query. Returns the best matching turns, most relevant \
             first, each with its turn number.""", metadata = """
-            {"abc.domain": "conversation", "abc.tags": ["history", "recall"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "conversation", "readOnlyHint": true}""")
     public String search(
             @P("words to look for, e.g. a project name, an id or a topic") String query,
             @P(value = "how many turns to return, 1-10, default 5", required = false) Integer limit,
@@ -68,7 +68,7 @@ public class ConversationHistoryTools {
     @Tool(name = "conversation_get_turns", value = """
             Returns turns of this conversation by number, from 'from' to 'to' inclusive (at most 10). Turn 1 is \
             the first message of the conversation.""", metadata = """
-            {"abc.domain": "conversation", "abc.tags": ["history", "recall"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "conversation", "readOnlyHint": true}""")
     public String getTurns(
             @P("first turn number, from 1") Integer from,
             @P("last turn number, inclusive") Integer to,

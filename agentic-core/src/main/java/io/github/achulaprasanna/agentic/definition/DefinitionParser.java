@@ -1,7 +1,5 @@
 package io.github.achulaprasanna.agentic.definition;
 
-import io.github.achulaprasanna.agentic.tool.ToolCriterion;
-import io.github.achulaprasanna.agentic.tool.ToolSelection;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -22,17 +20,15 @@ import tools.jackson.dataformat.yaml.YAMLMapper;
 public final class DefinitionParser {
 
     static final Set<String> FRONT_MATTER_KEYS =
-            Set.of("id", "type", "description", "model", "outputKey", "handler", "tools", "limits", "skills",
-                    "version");
+            Set.of("id", "type", "description", "model", "outputKey", "handler", "domains", "toolSearch", "limits",
+                    "skills", "version");
     static final Set<String> JSON_KEYS = Set.of(
-            "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt", "tools",
-            "limits", "skills", "version");
+            "$schema", "id", "type", "description", "model", "outputKey", "handler", "systemPrompt", "domains",
+            "toolSearch", "limits", "skills", "version");
     /** Prompt fragment appended to the prompt of an agent with skills, before LangChain4j's list of them. */
     static final String SKILLS_PREAMBLE = "skills-preamble";
     /** Prompt fragment appended to every specialist's prompt: how to write the {@code specialist-response-v1}. */
     static final String SPECIALIST_RESPONSE = "specialist-response";
-    static final Set<String> TOOLS_KEYS = Set.of("include", "exclude", "search");
-    static final Set<String> CRITERION_KEYS = Set.of("domain", "tags", "name");
     static final Set<String> LIMITS_KEYS = Set.of("maxToolCalls");
 
     private final ObjectMapper json = JsonMapper.builder().build();
@@ -124,11 +120,12 @@ public final class DefinitionParser {
                 optionalString(f, "handler", origin),
                 prompt,
                 origin,
-                toolSelection(f.get("tools"), origin),
+                domains(f.get("domains"), origin),
                 maxToolCalls(f.get("limits"), origin),
                 skills,
                 version(f.get("version"), origin),
-                null);
+                null,
+                toolSearch(f.get("toolSearch"), origin));
     }
 
     private static String version(Object value, String origin) {
@@ -157,60 +154,29 @@ public final class DefinitionParser {
         throw new DefinitionException(origin + ": 'skills' must be a skill name or a list of skill names");
     }
 
-    private static ToolSelection toolSelection(Object value, String origin) {
-        if (value == null) {
-            return null;
-        }
-        Map<String, Object> tools = section(value, "tools", TOOLS_KEYS, origin);
-        Object search = tools.get("search");
-        if (search != null && !(search instanceof Boolean)) {
-            throw new DefinitionException(origin + ": 'tools.search' must be true or false");
-        }
-        try {
-            return new ToolSelection(
-                    criteria(tools.get("include"), "tools.include", origin),
-                    criteria(tools.get("exclude"), "tools.exclude", origin),
-                    Boolean.TRUE.equals(search));
-        } catch (IllegalArgumentException e) {
-            throw new DefinitionException(origin + ": " + e.getMessage());
-        }
-    }
-
-    private static List<ToolCriterion> criteria(Object value, String what, String origin) {
+    /** {@code domains: project} or {@code domains: [project, resource]}. */
+    private static List<String> domains(Object value, String origin) {
         if (value == null) {
             return List.of();
         }
-        if (!(value instanceof List<?> list)) {
-            throw new DefinitionException(origin + ": '" + what + "' must be a list of criteria such as"
-                    + " '- domain: project'");
+        if (value instanceof String s && !s.isBlank()) {
+            return List.of(s);
         }
-        List<ToolCriterion> result = new ArrayList<>();
-        for (Object item : list) {
-            Map<String, Object> c = section(item, what + " entry", CRITERION_KEYS, origin);
-            try {
-                result.add(new ToolCriterion(
-                        optionalString(c, "domain", origin), tags(c.get("tags"), origin), optionalString(c, "name",
-                        origin)));
-            } catch (IllegalArgumentException e) {
-                throw new DefinitionException(origin + ": '" + what + "': " + e.getMessage());
-            }
+        if (value instanceof List<?> list && !list.isEmpty()
+                && list.stream().allMatch(t -> t instanceof String s && !s.isBlank())) {
+            return list.stream().map(t -> (String) t).toList();
         }
-        return result;
+        throw new DefinitionException(origin + ": 'domains' must be a domain or a list of domains");
     }
 
-    private static Set<String> tags(Object value, String origin) {
+    private static boolean toolSearch(Object value, String origin) {
         if (value == null) {
-            return Set.of();
+            return false;
         }
-        if (value instanceof String s && !s.isBlank()) {
-            return Set.of(s);
+        if (value instanceof Boolean b) {
+            return b;
         }
-        if (value instanceof List<?> list && list.stream().allMatch(t -> t instanceof String s && !s.isBlank())) {
-            Set<String> tags = new LinkedHashSet<>();
-            list.forEach(t -> tags.add((String) t));
-            return tags;
-        }
-        throw new DefinitionException(origin + ": 'tags' must be a tag or a list of tags");
+        throw new DefinitionException(origin + ": 'toolSearch' must be true or false");
     }
 
     private static Integer maxToolCalls(Object value, String origin) {
@@ -259,6 +225,10 @@ public final class DefinitionParser {
     }
 
     private static void checkKeys(Map<String, Object> fields, Set<String> allowed, String origin) {
+        if (fields.containsKey("tools")) {
+            throw new DefinitionException(origin + ": 'tools' is not supported: declare the domains the agent serves"
+                    + " with 'domains: [...]'; tools declare theirs with the domainHint metadata");
+        }
         Set<String> unknown = new TreeSet<>(fields.keySet());
         unknown.removeAll(allowed);
         if (!unknown.isEmpty()) {

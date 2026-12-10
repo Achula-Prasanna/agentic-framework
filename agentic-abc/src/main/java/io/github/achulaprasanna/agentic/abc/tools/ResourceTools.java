@@ -31,7 +31,7 @@ public class ResourceTools {
     @Tool(name = "abc_search_resources", value = """
             Finds people (resources) by name or id, role or skill. Returns id, name, role, department and skills. \
             Use it to find a person's resource id; the allocation tool needs it.""", metadata = """
-            {"abc.domain": "resource", "abc.tags": ["search", "skills"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "resource", "readOnlyHint": true}""")
     public String searchResources(
             @P(value = "part of the person's name or id; omit to list everyone", required = false) String text,
             @P(value = "role, e.g. 'Developer'; omit for all", required = false) String role,
@@ -46,7 +46,7 @@ public class ResourceTools {
     @Tool(name = "abc_get_resource_allocation", value = """
             Returns one person's capacity and allocated hours per month, with the hours per project, for a range \
             of up to 12 months.""", metadata = """
-            {"abc.domain": "resource", "abc.tags": ["allocation", "capacity"], "abc.sideEffect": "READ"}""")
+            {"domainHint": ["resource", "project"], "readOnlyHint": true}""")
     public String getResourceAllocation(
             @P("the resource id, e.g. '41003'") String resourceId,
             @P("first month (YYYY-MM)") String fromMonth,
@@ -63,7 +63,7 @@ public class ResourceTools {
     @Tool(name = "abc_get_overallocated_resources", value = """
             Lists people whose allocated hours exceed their capacity, one entry per person and month, with the \
             projects they are allocated to in that month.""", metadata = """
-            {"abc.domain": "resource", "abc.tags": ["allocation", "overallocation", "capacity"], "abc.sideEffect": "READ"}""")
+            {"domainHint": "resource", "readOnlyHint": true}""")
     public String getOverallocatedResources(
             @P("first month (YYYY-MM)") String fromMonth,
             @P("last month (YYYY-MM), inclusive") String toMonth,
