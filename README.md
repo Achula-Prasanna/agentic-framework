@@ -1,310 +1,257 @@
-# ABC Agentic Framework — Phase 2 (agent capabilities)
+# ABC Agentic Framework
 
-A reusable Java framework for LLM agents, built on **LangChain4j 1.24.1 / langchain4j-agentic 1.24.1-beta34**
-and **plain Spring 7.0.9** (no Spring Boot). It's meant to be embedded in ABC.
+A reusable Java framework for LLM agents that runs inside a host web application. It is built on
+**LangChain4j 1.24.1 / langchain4j-agentic 1.24.1-beta34** and **plain Spring 7.0.9** (no Spring Boot).
 
-Agents are defined in `.md` or `.json` files. A LangChain4j **supervisor** LLM decides which agent(s) to call,
-based on their descriptions. Specialists answer with read-only ABC tools (mock data in Phase 2), skills, and a
-structured `specialist-response-v1` envelope; the supervisor keeps the conversation through memory layers
-(transcript, recent turns, summary, entity register, recall agent). Java loads the files, builds the agents,
-enforces limits and budgets, and hot-reloads edited files. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+A **supervisor** model talks to the user and plans each request. **Specialist** agents look things up with the
+host's tools and report what they found. Agents, prompts and skills are files; Java loads them, runs the turn
+safely (limits, timeouts, permissions, confirmations) and keeps the conversation. The sample assistant (ABC, a
+project management system on mock data) shows a complete setup. The design is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## How a turn works
 
 ```
-agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven Enforcer rules
-├── agentic-core            the framework (definitions, models, tools, agentic system builder, facade, Spring config)
-├── agentic-abc             ABC gateway SPI, the mock gateway (fixtures in mock-abc/) and the ten abc_ read tools
-└── agentic-sample          sample ABC agents, prompts, skills and models; console demo
+user message
+   │
+   ▼
+supervisor ──brief──▶ specialist ──tool calls──▶ host tools (as the current user)
+   ▲                      │
+   └──────findings────────┘        (repeated for each part of the request)
+   │
+   ▼
+answer (written by the supervisor only)
 ```
 
-## Requirements
+1. The supervisor reads the message with the conversation data (user, page, summary, items discussed, recent turns).
+2. For each part of the request it sends a specialist a **brief**: `GOAL`, `YOUR PART`, `KNOWN`, `RETURN`.
+3. The specialist calls its tools and replies with its **findings**: JSON with `status` and `findings`, plus
+   optional `entities`, `evidence`, `assumptions` and `gaps`.
+4. When one specialist needs another's result, the supervisor passes the ids and values on in the next brief.
+5. The supervisor writes the one answer the user sees.
 
-- JDK **17 or newer** (17, 21 and 25 all work; bytecode targets Java 17 and the enforcer requires `[17,)`)
-- Maven 3.9+
-- For the demo: LM Studio (or any OpenAI-compatible server) with a model loaded and the server started
+Changes to data are only proposed; they run after the user presses Confirm.
 
-## Build
+## Repository layout
+
+```
+pom.xml                       version pins, dependency management, Maven Enforcer rules
+agentic-core/                 the framework
+agentic-abc/                  the ABC integration: gateway interfaces, mock gateway and data, abc_ tools
+agentic-sample/               a host application: Spring configuration, console demo, real-model tests
+docs/                         design notes, hardening results, phase prompts (docs/phases/)
+```
+
+What an application writes lives in one resource folder, `src/main/resources/agentic/`:
+
+```
+agentic/
+  agents/          one file per agent: the supervisor and the specialists
+  prompts/         text fragments that agents include with {{include: name}}
+  skills/          one folder per skill, each with a SKILL.md
+  models.yaml      model profiles (which server and model each agent uses)
+```
+
+In the sample:
+
+| File | What it is |
+|---|---|
+| `agents/abc-supervisor.md` | how the supervisor plans, briefs, reads findings and writes the answer |
+| `agents/project-specialist.md`, `time-specialist.md`, `resource-specialist.md` | one per ABC area |
+| `agents/conversation-history.md` | looks up earlier turns of the conversation |
+| `prompts/specialist-data-access.md` | rules all specialists share for using the data tools |
+| `prompts/supervisor-answer-style.md` | how the supervisor presents the answer |
+| `skills/executive-briefing/` | what a project briefing contains and which tool gives each part |
+| `skills/project-health-rules/` | how to read health indicators |
+| `skills/timesheet-policies/` | what each time sheet status means |
+| `skills/write-actions/` | when and how to propose a change |
+
+The framework's own prompts (the specialist reply contract, the summary prompt and others) are in
+`agentic-core/src/main/resources/META-INF/agentic/prompts/`. An application overrides one by putting a file with
+the same name in its `prompts/` folder.
+
+## Build and run
+
+Requirements:
+- JDK 17 or newer;
+- Maven 3.9+;
+- for the demo and the real-model tests, LM Studio (or any OpenAI-compatible server) with a model loaded.
 
 ```bash
-mvn verify            # compile, unit tests (scripted ChatModel, no LLM), enforcer rules
-mvn verify -Pllm      # ONLY the @Tag("llm") tests (routing + Phase 2 acceptance), against the model in models.yaml
+mvn verify        # build, unit tests with a scripted model (no LLM), enforcer rules
 ```
 
-Real-model scenarios (hardening; slow: each scenario runs several times on fresh mock data):
+Console demo against LM Studio:
+
+```bash
+export LMSTUDIO_MODEL=qwen3-8b          # the model id shown in LM Studio
+mvn -q install -DskipTests
+mvn -q -pl agentic-sample exec:java
+```
+
+Things to try:
+- "What's the health of project Apollo?"
+- "Give me an executive briefing on Apollo."
+- "Who working on my RED projects is overallocated next month?"
+- "Did I submit last week's timesheet?"
+- "Log 6 hours on Data migration in my draft time sheet."
+
+Commands: `/new` starts a new conversation, `/page project 30123` simulates being on a page, `/reload` reloads the
+files, `/quit` exits. The demo runs as a fixed test user.
+
+Real-model scenarios. These are slow: each scenario runs several times on fresh mock data.
 
 ```bash
 LMSTUDIO_MODEL=qwen3-8b mvn verify -Pllm -pl agentic-sample -am -Dtest=ScenarioLlmTest -Dsurefire.failIfNoSpecifiedTests=false -Dscenario.runs=3
 ```
 
-The report goes to `agentic-sample/target/hardening/scenario-results.md`; findings are kept in
-`docs/hardening-results.md`.
+Add `-Dscenario.only=<regex>` to run some scenarios only. The report is written to
+`agentic-sample/target/hardening/scenario-results.md`; results are recorded in `docs/hardening-results.md`.
 
-## Run the demo (LM Studio)
-
-```bash
-export LMSTUDIO_BASE_URL=http://localhost:1234/v1     # default
-export LMSTUDIO_MODEL=qwen2.5-7b-instruct             # the model id shown in LM Studio
-mvn -q install -DskipTests
-mvn -q -pl agentic-sample exec:java
-```
-
-Example (the wording depends on the model):
-
-```
-you> What's the health of project Apollo?
-assistant> Apollo (30123) is RED: integration testing is three weeks behind because of the vendor's API ...
-  [agents invoked: project-specialist; graph 1-3f9c2a1b]
-  [project-specialist: complete, entities [project 30123]]
-```
-
-The data comes from the mock gateway (`agentic-abc/src/main/resources/mock-abc/`). Things to try: "Who is
-overallocated next month and are they on Apollo?", "Did I submit last week's timesheet?", "Why was Lena's
-timesheet rejected?", then "What about that project?" after asking about one.
-
-`/new` starts a new conversation, `/page project 30123` simulates being on a ABC page (`/page` clears it),
-`/reload` reloads the agent files and `/quit` exits. Phase 2 has no identity resolution, so the demo runs as a fixed test user (`demo.user`). To see the supervisor's routing decisions in the log, set
-`org.slf4j.simpleLogger.log.dev.langchain4j.agentic.supervisor=info` in
-`agentic-sample/src/main/resources/simplelogger.properties`.
-
-Routing quality depends on the model. LangChain4j's supervisor asks the model for strict JSON on every step,
-so very small local models may mis-route or fail to parse. A 7B+ instruct model is a sensible minimum.
-
-## Embed in a host Spring 7 context
+## Embed in a host application
 
 ```java
 @Configuration
-@EnableAgenticFramework            // imports AgenticFrameworkConfiguration
-@ComponentScan("com.example.myagents")
+@EnableAgenticFramework
+@Import(MyToolsConfiguration.class)      // your @Tool beans
 class HostConfig {}
 
 AgenticAssistant assistant = ctx.getBean(AgenticAssistant.class);
 UserContext user = new UserContext("pat", "Pat Example", Locale.US, ZoneId.of("Europe/Berlin"));
 RequestContext request = RequestContext.of(conversationId, user)
         .withPage(new PageContext("project", "30123"));       // optional: the page the user is on
-AssistantReply reply = assistant.chat(request, "Who is overallocated next month?");
-reply.answer();             // the supervisor's final answer
-reply.invokedAgents();      // e.g. [resource-specialist]
-reply.specialistResults();  // each specialist's envelope (status, entities, evidence, ...)
-reply.graphVersion();       // which loaded agent graph answered
 
-// or without blocking: the turn runs on the framework's threads
+AssistantReply reply = assistant.chat(request, "Who is overallocated next month?");
+reply.answer();             // the supervisor's answer
+reply.invokedAgents();      // e.g. [resource-specialist]
+reply.specialistResults();  // each specialist's findings
+reply.proposedActions();    // changes waiting for Confirm
+
+// or without blocking; the turn runs on the framework's threads
 TurnHandle turn = assistant.submit(request, "Who is overallocated next month?", listener);
-turn.result().thenAccept(r -> ...);   // or turn.cancel() when the user goes away
+turn.result().thenAccept(r -> ...);      // or turn.cancel()
 ```
 
-In a host application:
+- **Limits.** One turn at a time per conversation, plus per-server and per-user limits (`agentic.execution.*`).
+  - Over a limit, `chat` and `submit` throw `TurnRejectedException` (`CONVERSATION_BUSY`, `SERVER_BUSY` or
+    `USER_BUSY`). Nothing is queued.
+  - A cancelled or timed-out turn ends with `TurnCancelledException` and leaves nothing behind.
+- **Failures.** A failed turn ends with `TurnFailedException` and leaves nothing behind; the conversation stays
+  usable. `reason()` is one of:
+  - `MODEL_UNAVAILABLE`: the model or proxy failed, timed out or rate-limited;
+  - `MODEL_REFUSED`: a content filter;
+  - `INVALID_MODEL_OUTPUT`: the supervisor's plan stayed invalid after one repair;
+  - `INTERNAL`: a bug.
 
-- **Limits**: one turn at a time per conversation, and per-server and per-user limits
-  (`agentic.execution.*`). Over a limit, `submit`/`chat` throw `TurnRejectedException` at once with the reason
-  (`CONVERSATION_BUSY`, `SERVER_BUSY`, `USER_BUSY`); nothing is queued. A cancelled or timed-out turn ends with
-  `TurnCancelledException` and leaves nothing in the conversation. `assistant.turnStats()` gives the counters.
-- **Failures**: a turn that fails ends with `TurnFailedException` and leaves nothing in the conversation, which stays
-  usable. Its `reason()` tells the host how to word it: `MODEL_UNAVAILABLE` (the model or AI proxy failed, timed
-  out or rate-limited), `MODEL_REFUSED` (a content filter), `INVALID_MODEL_OUTPUT` (the supervisor's plan stayed
-  invalid after one repair), `INTERNAL` (a bug; logged with the stack trace). Retries and
-  rate limits are the AI proxy's job, not the framework's.
-- **Thread context**: the framework runs chats on its own threads. To carry request-bound state (security
-  context, MDC, tenant) to agents and tools, register a Spring `TaskDecorator` bean named `agenticTaskDecorator`.
-- **Ending conversations**: call `assistant.endConversation(conversationId)` when you know it is over (e.g. on
-  session end); idle ones are released after `agentic.memory.idle-timeout`.
-- **Bean types**: the framework publishes only framework-typed beans; replace `agenticRuntime` to change its clock
-  or token counter.
+  Retries, rate limits and content filtering are the AI proxy's job.
+- **The current user.** The `RequestContext` is in the turn's LangChain4j `AgenticScope`; tools read it with
+  `RequestContext.from(scope)`. Every tool call runs as that user.
+- **Thread context.** To carry request-bound state (security context, MDC, tenant) to tools, register a Spring
+  `TaskDecorator` bean named `agenticTaskDecorator`.
+- **Ending conversations.** Call `assistant.endConversation(id)` when one ends. Idle ones are released after
+  `agentic.memory.idle-timeout`.
+- **No token streaming.** The answer arrives in one piece. The LangChain4j supervisor writes it inside a JSON plan
+  from a non-streaming call (ARCHITECTURE §14.1). `TurnListener` events (agent started, tool running, change
+  proposed) can show progress meanwhile.
 
-For the ABC tools add `@Import(AbcToolsConfiguration.class)` (module `agentic-abc`). The `RequestContext` is
-written to the turn's LangChain4j `AgenticScope` under the key `requestContext`, where tools and custom agents
-read it (`RequestContext.from(scope)`). It reaches the supervisor's prompt through the `user` and `page` context
-blocks.
+## Configuration
 
-Properties are all optional and read from the Spring `Environment`. `classpath:agentic.properties` is loaded if
-it exists:
+All properties are optional. They are read from the Spring `Environment`; `classpath:agentic.properties` is loaded
+if it exists.
 
-| Property | Default |
-|---|---|
-| `agentic.definitions.location` | `classpath:/agentic/agents/` |
-| `agentic.prompts.location` | `classpath:/agentic/prompts/` |
-| `agentic.models.location` | `classpath:/agentic/models.yaml` |
-| `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
-| `agentic.limits.timeout` | `120s` (per turn; a longer turn is cancelled) |
-| `agentic.execution.max-concurrent-turns` | `32` (per server) |
-| `agentic.execution.max-concurrent-turns-per-user` | `3` |
-| `agentic.execution.max-concurrent-summaries` | `2` (background summaries, separate from turns) |
-| `agentic.definitions.directory` | none (folder with `agents/`, `prompts/`, `skills/` overriding the classpath) |
-| `agentic.reload.enabled` | `true` (watch that folder and hot-reload) |
-| `agentic.reload.debounce` | `500ms` |
-| `agentic.context.max-tokens` | `3000` (supervisor context; trimmed in a fixed order when over) |
-| `agentic.memory.recent-turns` | `6` (turns the supervisor sees verbatim; older ones are summarized) |
-| `agentic.memory.summary-max-tokens` | `400` (size the rolling summary is asked to keep) |
-| `agentic.memory.summary-model` | `default` (model profile that writes the summary) |
-| `agentic.memory.planner-max-tokens` | `2000` (supervisor's planning memory, a token window) |
-| `agentic.memory.idle-timeout` | `2h` (release a conversation after this long without a turn; `0` = only on `endConversation`) |
-| `agentic.skills.location` | `classpath:/agentic/skills/` |
-| `agentic.tools.max-result-tokens` | `2000` |
-| `agentic.tools.max-calls` | `5` (per specialist call; `limits.maxToolCalls` per agent) |
-| `agentic.tools.scan-beans` | `true` (`false`: tools only from `ToolSource` beans, plus the framework's own) |
-| `agentic.envelope.max-tokens` | `800` |
-| `agentic.envelope.repair-retries` | `2` |
+| Property | Default | Meaning |
+|---|---|---|
+| `agentic.definitions.location` | `classpath:/agentic/agents/` | agent files |
+| `agentic.prompts.location` | `classpath:/agentic/prompts/` | include fragments and prompt overrides |
+| `agentic.skills.location` | `classpath:/agentic/skills/` | skill folders |
+| `agentic.models.location` | `classpath:/agentic/models.yaml` | model profiles |
+| `agentic.limits.max-iterations` | `6` | specialist calls per message |
+| `agentic.limits.timeout` | `120s` | per turn; a longer turn is cancelled |
+| `agentic.execution.max-concurrent-turns` | `32` | per server |
+| `agentic.execution.max-concurrent-turns-per-user` | `3` | |
+| `agentic.execution.max-concurrent-summaries` | `2` | background summaries |
+| `agentic.context.max-tokens` | `3000` | supervisor's conversation data, trimmed when over |
+| `agentic.memory.recent-turns` | `6` | turns the supervisor sees word for word |
+| `agentic.memory.summary-max-tokens` | `400` | size of the running summary of older turns |
+| `agentic.memory.summary-model` | `default` | model profile that writes the summary |
+| `agentic.memory.planner-max-tokens` | `8000` | the supervisor's memory within one turn (all findings of the turn) |
+| `agentic.memory.idle-timeout` | `2h` | release an idle conversation; `0` = only on `endConversation` |
+| `agentic.envelope.max-tokens` | `1500` | size limit of one specialist reply |
+| `agentic.envelope.repair-retries` | `2` | times one reply may be sent back (repair, grounding, look-up reminder) |
+| `agentic.tools.max-result-tokens` | `2000` | page size of a tool result (a tool can set its own) |
+| `agentic.tools.max-calls` | `5` | tool calls per specialist call (`limits.maxToolCalls` per agent) |
+| `agentic.tools.scan-beans` | `true` | `false`: tools only from `ToolSource` beans |
+| `agentic.actions.ttl` | `30m` | how long a proposed change can be confirmed |
+| `agentic.definitions.directory` | none | a folder with `agents/`, `prompts/`, `skills/` that overrides the classpath |
+| `agentic.reload.enabled` | `true` | watch that folder and hot-reload |
 
-**No token streaming.** The answer arrives in one piece at the end of the turn: the LangChain4j 1.24.1-beta34
-supervisor writes its answer inside a JSON plan from a non-streaming call (ARCHITECTURE §14.1). Use the
-`TurnListener` progress events (agent started, tool running, action proposed) to show activity meanwhile.
-
-## Conversation memory and the supervisor context
-
-The supervisor definition's body is a **template** rendered on every turn. `{{context: name}}` inserts a data
-block; the template decides which blocks appear, in which order and how they are introduced:
-
-| Block | Content |
-|---|---|
-| `user` | name, locale, time zone, today's date in the user's time zone |
-| `page` | the ABC page the user is on, if known |
-| `summary` | rolling summary of older turns (written by `prompts/conversation-summary.md`) |
-| `entities` | ABC items named in specialist envelopes so far, most recent first |
-| `recentTurns` | the turns after the summary, verbatim, newest last |
-
-Add a block by registering a `ContextContributor` bean. Older details stay reachable through the
-`conversation-history` agent (`conversation_search`, `conversation_get_turns`). Every turn is kept in the
-`ConversationTranscript` (in memory in Phase 2; `AgenticAssistant.transcript()`). Specialists keep no conversation
-memory; they get today's date, time zone and locale from `prompts/specialist-context.md` (framework default).
-
-## Edit agents without a rebuild (override folder + hot reload)
-
-Set `agentic.definitions.directory` to a folder with any of `agents/`, `prompts/` and `skills/`:
-
-- a definition there replaces the classpath one with the same `id` (or adds a new agent);
-- a prompt fragment there replaces the classpath one with the same name, also for classpath agents that include it;
-- a skill folder there replaces the classpath skill with the same name.
-
-With `agentic.reload.enabled=true` (the default when the folder is set) the folder is watched. After
-`agentic.reload.debounce` (500ms) of quiet, everything is reloaded, validated and swapped in atomically:
-
-- requests already running finish on the old graph;
-- a broken edit keeps the last good graph and logs each problem with its file;
-- conversations keep their transcript, summary and entity register (only the planner's scratch memory restarts).
-
-Every reply carries `graphVersion` (`<reload count>-<hash of everything loaded>`); a definition may also declare
-its own `version:`. Set `agentic.reload.enabled=false` to turn reloading off (changes then need a restart).
-
-## Add an agent (file only, no Java)
-
-Drop a file into `src/main/resources/agents/` and restart. The supervisor sees it right away.
+## Add an agent (a file, no Java)
 
 ```markdown
 ---
 id: budget-specialist
 type: specialist
 description: >
-  Answers questions about project budgets, costs and forecasts.
-  Not for time sheets, schedules or resource capacity.
+  Finds facts about project budgets, costs and forecasts. Not for time sheets, schedules or resource capacity.
 model: default
+domains: [budget]
+skills: [budget-rules]
 ---
 # Role
-You are the Budget specialist ...
-{{include: no-live-data}}
+You are the Budget specialist. You find facts about project budgets, costs and forecasts.
+
+{{include: specialist-data-access}}
 ```
 
-- `description` is the **routing contract**. The supervisor LLM reads only this to decide when to call the
-  agent, so say what the agent handles *and* what it doesn't.
-- The body is the system prompt. `{{include: name}}` inserts `prompts/name(.md|.txt)` as plain text, and
-  includes can be nested. Any other `{{...}}` is rejected, because LangChain4j would treat it as a template
-  variable.
-- The JSON form has the same fields, with `systemPrompt` as a string. The schema is in
-  `agentic-core/src/main/resources/META-INF/agentic/agent-definition.schema.json`.
-- At startup the framework fails fast if a required field is missing, an id is duplicated, a model profile is
-  unknown, there isn't exactly one supervisor, or a handler bean is missing. Every error message names the file.
+- `description` is what the supervisor reads to decide when to brief the agent. Say what it covers and what it doesn't.
+- The body is the system prompt. `{{include: name}}` inserts `prompts/name.md` (or `.txt`).
+- The framework appends the specialist reply contract (`specialist-response.md`) and today's date, week and month
+  ranges (`specialist-context.md`).
+- Startup fails, naming the file, on a missing field, a duplicate id, an unknown model profile or skill, or not
+  exactly one supervisor. The JSON schema is in `agentic-core/src/main/resources/META-INF/agentic/agent-definition.schema.json`.
 
-Each specialist receives one argument, `task`, which the supervisor writes as a self-contained instruction, and
-replies with a `specialist-response-v1` JSON envelope (`status`, `answer`, `entities`, `evidence`, `assumptions`,
-`confidence`, `missingInfo`). The framework adds the envelope instructions to every specialist prompt, checks the
-shape, sends an invalid or oversized envelope back for repair (`agentic.envelope.repair-retries`, default 2;
-`agentic.envelope.max-tokens`, default 800), and gives the supervisor `status=error` if it stays invalid.
-`AssistantReply.specialistResults()` returns the envelopes. Set `structuredOutput: true` on a model profile whose
-server supports JSON-schema response formats; otherwise the JSON is requested in the prompt.
+## Give agents tools
 
-## ABC read tools and the mock gateway (Phase 2)
-
-`agentic-abc` holds what is ABC-specific. A host adds it with `@Import(AbcToolsConfiguration.class)` next to
-`@EnableAgenticFramework`, as the sample does.
-
-| Domain | Tools |
-|---|---|
-| `project` | `abc_search_projects`, `abc_get_project`, `abc_get_project_tasks`, `abc_get_project_health` |
-| `timesheet` | `abc_search_timesheets` (without `resourceId`: the current user's own), `abc_get_timesheet`, `abc_get_missing_timesheets` |
-| `resource` | `abc_search_resources`, `abc_get_resource_allocation`, `abc_get_overallocated_resources` |
-
-- Tools call only the gateway SPI (`ProjectGateway`, `TimeGateway`, `ResourceGateway`), passing the current
-  `UserContext`. In Phase 2 all three are `MockAbcGateway`; Phase 3 brings the real gateway.
-- The mock's fake data is in `agentic-abc/src/main/resources/mock-abc/`, with dates relative to today (see the
-  README there): projects Apollo (red), Borealis, Cygnus and Delta Office Move; six people, three of them
-  overallocated next month; last week's time sheets with a draft (Demo User, the console demo's user), a
-  rejection and a missing one.
-- Lists are paged: `limit` (default 20, max 50) and an opaque `cursor`. A result with more items says so with
-  `"truncated": true`, `total`, `returned`, `nextCursor` and a `hint`.
-- Unknown ids and bad arguments become `not_found` / `invalid_argument` errors the model can act on.
-
-## Give an agent tools (no tool names in definitions)
-
-Tools are LangChain4j `@Tool` methods on Spring beans, or tools from a `ToolSource` (e.g. an MCP server). Each tool
-says which domain(s) it belongs to with `domainHint`, and whether it only reads with MCP's standard `readOnlyHint`:
+Tools are LangChain4j `@Tool` methods on Spring beans, or tools from a `ToolSource` bean (for example an MCP
+client). A tool says which domains it belongs to and whether it only reads; a specialist gets every tool in its
+`domains`:
 
 ```java
 @Tool(name = "abc_get_resource_allocation", value = "Returns one person's allocation per month.", metadata = """
         {"domainHint": ["resource", "project"], "readOnlyHint": true}""")
-public String getResourceAllocation(@P("the resource id") String resourceId, ..., AgenticScope scope) { ... }
+public String getResourceAllocation(@P("the resource id") String resourceId, AgenticScope scope) { ... }
 ```
 
-Each specialist declares the domains it serves and gets every tool in any of them, so a new tool with a matching
-domain reaches the right agents with no edit, and a tool with several domains reaches several agents:
-
-```yaml
-domains: [resource]            # a domain or a list of domains
-toolSearch: false             # true: LangChain4j tool search instead of listing every tool
-limits:
-  maxToolCalls: 5             # default agentic.tools.max-calls
-```
-
-- Tools with `readOnlyHint: true` run when the agent calls them. Any other tool changes data (a missing hint counts
-  as not read-only, as in the MCP specification): the agent's call only **proposes** it, see below.
-- An MCP server can't send `domainHint` as an annotation (LangChain4j keeps only the standard ones): put it in the
-  tool's `_meta`, which LangChain4j copies into the same metadata.
-- Declare tool beans with their concrete type, or they are not found.
-- A tool reads the current user with an `AgenticScope` parameter: `scope.readState(RequestContext.SCOPE_KEY, null)`.
-- Throw `ToolFailure(code, message)` for errors the model may see ("project 999 does not exist"). Any other
-  exception reaches the model only as `internal_error`.
-- Results above `agentic.tools.max-result-tokens` (2000) are replaced by a `truncated` marker asking for narrower
-  filters. Past `maxToolCalls` the model is told to answer with what it has.
-- Startup logs which tools each agent gets, tools that reach no agent, and agents whose domains have no tool.
-
-**Tools from elsewhere.** A host whose tools live in its own runtime (an internal tool catalog, an MCP server)
-registers a `ToolSource` bean that lists them as LangChain4j `ToolSpecification`s, with `domainHint` and `readOnlyHint` in
-their metadata, and executes them through that runtime. Set `agentic.tools.scan-beans=false` if the same tools also exist
-as `@Tool` beans, so they are not catalogued twice. The framework's own recall tools are always there.
-
-**Per-caller access.** A `ToolAccessPolicy` bean narrows each specialist's tools to what the current caller may use,
-on every call (`permitted(agentId, selectedTools, requestContext)`). It can only remove tools, several policies
-apply in `@Order`, and it fails closed: no caller or a failing policy means no tools for that call.
+- **Reads and writes.** `readOnlyHint: true` tools run when called. Any other tool changes data: calling it only
+  proposes the change (see below).
+- **Errors.** Throw `ToolFailure(code, message)` for errors the model may see ("project 999 does not exist");
+  other exceptions reach the model only as `internal_error`.
+- **Large results.** A result larger than the page size is not cut. The specialist gets page 1 with a header and
+  reads more pages with `read_result_page`. Set `maxResultTokens` in a tool's metadata for a larger page.
+  - Tools that can return a lot should still offer filters and pages: smaller results are faster and cheaper.
+- **Per-user access.** A `ToolAccessPolicy` bean narrows each specialist's tools to what the current user may use.
+  It fails closed.
+- **Tools from elsewhere.** A host whose tools live in another runtime registers a `ToolSource` bean that lists
+  them with `domainHint` and `readOnlyHint` in their metadata.
 
 ## Changes need the user's confirmation
 
-A call to a tool that changes data creates a `PendingAction` and tells the model "awaiting confirmation"; nothing is
-written. The reply carries it, and the UI shows a card with Confirm and Cancel:
+A call to a tool that changes data creates a `PendingAction`; nothing is written. The reply carries it, and the UI
+shows Confirm and Cancel:
 
 ```java
-AssistantReply reply = assistant.chat(ctx, "Log 6 hours on the Apollo design task");
-PendingAction card = reply.proposedActions().get(0);   // summary, entities, expiresAt
-TurnHandle done = assistant.confirmAction(ctx, card.id(), listener);   // or cancelAction(...)
-done.result().get().answer();   // "Done: 6 h added to time sheet 50002."
+PendingAction card = reply.proposedActions().get(0);               // summary, entities, expiresAt
+TurnHandle done = assistant.confirmAction(request, card.id(), listener);   // or cancelAction(...)
 ```
 
-- Only the proposer can decide, only once (`ActionNotOpenException` otherwise), and only before
-  `agentic.actions.ttl` (30m). A new proposal replaces the open one. The chat stays usable while one is open.
-- On confirm the permission policies and the data version are checked again, then the tool runs once as the user,
-  never retried. The supervisor explains the outcome; every step is in the `AuditStore`.
-- Register an `ActionPreconditions` bean per tool family for the card's text, the user's rights at proposal time and
-  the stale-data check (see `AbcActionPreconditions`).
+- Only the proposer can decide, only once, and only before `agentic.actions.ttl`.
+- On Confirm, the user's rights and the data version are checked again, then the tool runs once as the user.
+- Every step is recorded in the `AuditStore`.
+- An `ActionPreconditions` bean per tool family supplies the card text and the checks (see `AbcActionPreconditions`).
 
 ## Add a skill
 
-A skill is instructions an agent loads only when a task needs them. Add a folder under
-`src/main/resources/skills/` and list it in the specialists that may use it:
+A skill is instructions an agent reads only when a task needs them. Add a folder under `agentic/skills/` and list
+it in the agents that may use it (`skills: [timesheet-policies]`):
 
 ```markdown
 ---
@@ -315,79 +262,55 @@ description: Time sheet rules ... Use for any question about whether a time shee
 - A DRAFT time sheet has not been submitted ...
 ```
 
-```yaml
-skills: [abc-response-style, timesheet-policies]
-```
+- The agent sees each skill's name and description, and calls `activate_skill` to read one. The description must
+  therefore say when to use it.
+- Extra files in the folder are read with `read_skill_resource`.
 
-- The agent's prompt lists only the names and descriptions of *its* skills. The model calls `activate_skill` to
-  read one, so the `description` must say when to use it.
-- Extra files in the folder (e.g. `references/indicators.md`) are read with `read_skill_resource`.
-- Startup fails, naming the file, on an unknown skill or an invalid `SKILL.md`.
-- How the agent is told to use skills is in the `skills-preamble` prompt; put a `skills-preamble.md` in
-  your prompts folder to change the wording.
-- Location: `agentic.skills.location` (default `classpath:/agentic/skills/`).
+## Long conversations
+
+What the supervisor gets on every turn:
+- the last `recent-turns` turns, word for word;
+- a running summary of older turns, with turn numbers;
+- the list of items discussed so far.
+
+For anything older it briefs the `conversation-history` agent. That agent has three tools:
+- `conversation_outline`: one line per turn;
+- `conversation_search`: matching words;
+- `conversation_get_turns`: whole turns by number.
+
+The full transcript is kept in memory for now (`ConversationTranscript`); Phase 4 stores it persistently.
 
 ## Add a custom Java agent
 
-1. Implement `CustomAgent` and register it as a Spring bean:
+For a part best done in code, implement `CustomAgent` as a Spring bean and add a definition with `type: custom` and
+`handler: <bean name>`. LangChain4j wraps it as an agent, so the supervisor briefs it like any specialist.
 
-   ```java
-   @Component("exchangeRates")
-   public class ExchangeRateAgent implements CustomAgent {
-       public Object handle(String task, AgenticScope scope) { return rateService.describe(task); }
-   }
-   ```
+## Models
 
-2. Add a definition file so the supervisor knows when to call it:
-
-   ```markdown
-   ---
-   id: exchange-rates
-   type: custom
-   description: Gives currency exchange rates from the finance system.
-   handler: exchangeRates
-   ---
-   ```
-
-The bean is wrapped with LangChain4j's own non-AI agent builder (`AgenticServices.nonAiAgentBuilder`), so to
-the supervisor it looks exactly like an LLM specialist.
-
-## Add a model profile
-
-Edit `models.yaml`. Values may use `${ENV_VAR:default}` placeholders. API keys come **only** from the
-environment variable named in `apiKeyEnv`, and an `apiKey:` field in the file is rejected.
+`models.yaml` holds named profiles; an agent picks one with `model:`. Values may use `${ENV_VAR:default}`. API keys
+come only from the environment variable named in `apiKeyEnv`.
 
 ```yaml
 profiles:
   fast:
-    provider: openai-compatible        # openai | openai-compatible | lmstudio | yours
+    provider: openai-compatible        # openai | openai-compatible | lmstudio | your own ModelProvider
     baseUrl: "${LMSTUDIO_BASE_URL:http://localhost:1234/v1}"
-    modelName: qwen2.5-3b-instruct
+    modelName: qwen3-8b
     temperature: 0.2
-    timeout: 60s                       # 60s, 500ms, 2m or ISO-8601 (PT60S)
-    apiKeyEnv: LMSTUDIO_API_KEY        # optional
+    timeout: 60s
+    contextWindow: 32768               # optional: startup checks that every agent fits
 ```
 
-Then point any agent at it with `model: fast`. Each agent can use a different profile.
+- **Your own provider.** Implement `ModelProvider` and register it as a bean or through ServiceLoader. Use the JDK
+  HTTP client; the enforcer bans OkHttp and Netty transports.
+- **Usage logging.** Every model call is logged with its profile, agent and token usage on the logger
+  `io.github.achulaprasanna.agentic.usage`.
 
-### Budgets
+## Edit agents without a rebuild
 
-- `contextWindow` on a profile turns on the startup fit check for every agent that uses it; the error names the
-  file and shows the sum (e.g. `tool results 5x2000 10000`). `maxOutputTokens` caps replies.
-- The supervisor context is kept within `agentic.context.max-tokens`: older verbatim turns go first (the recall
-  agent can still read them), then the least recently mentioned entities, then the summary is cut to
-  `agentic.memory.summary-max-tokens`, then the newest turn. Policy, user, page and date are never cut.
-- Every model call is logged with its profile, agent and token usage on logger `io.github.achulaprasanna.agentic.usage`
-  (INFO), e.g. `profile=fast agent=project-specialist inputTokens=1134 outputTokens=96`.
+Set `agentic.definitions.directory` to a folder with any of `agents/`, `prompts/` and `skills/`. Its files replace
+the classpath ones with the same id or name.
 
-## Add a model provider
-
-Implement `ModelProvider` (`supports(providerName)` and `create(profile) → ChatModel`), then register it in
-either of these ways:
-
-- as a Spring bean in the host context, or
-- with ServiceLoader: list the class in `META-INF/services/io.github.achulaprasanna.agentic.model.ModelProvider`.
-
-Use the JDK HTTP
-client (`new JdkHttpClientBuilder()`), and exclude any OkHttp/Netty transport the provider module pulls in. The
-enforcer bans them anyway.
+With `agentic.reload.enabled=true`, the folder is watched and the whole set is reloaded and validated together:
+- turns already running finish on the old set;
+- a broken edit keeps the last good set and logs the problem with its file.

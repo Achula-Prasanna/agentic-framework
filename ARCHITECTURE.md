@@ -53,8 +53,9 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `AgenticScope` as a `@Tool` parameter | Tools read the `RequestContext` (current user) from the scope; LangChain4j injects it and leaves it out of the spec. |
 | `langchain4j-skills`: `ClassPathSkillLoader`, `FileSystemSkillLoader`, `Skills.from(subset)`, `formatAvailableSkills()`, `toolProvider()` | Skills (§10): loading `SKILL.md`, the per-agent list in the prompt, `activate_skill` / `read_skill_resource`. |
 | `UntypedAgentBuilder.returnType(SpecialistResponse.class)`, `Capability.RESPONSE_FORMAT_JSON_SCHEMA` | Envelope (§11): JSON schema for models declaring structured output, LangChain4j's format instructions otherwise. |
-| `OutputGuardrail` (`successWith(text, result)`, `reprompt`) + `OutputGuardrailsConfig.maxRetries` | Envelope shape check and bounded repair; the parsed record is handed back, so LangChain4j's parser isn't used. |
-| Supervisor `errorHandler` → `ErrorRecoveryResult.result(...)` | An envelope still invalid after its repairs becomes `status=error` for the planner instead of failing the turn. |
+| `OutputGuardrail` (`successWith(text, result)`, `reprompt`) + `OutputGuardrailsConfig.maxRetries` | Reading a specialist's reply, one repair, grounding (§11); the parsed record is handed back, so LangChain4j's parser isn't used. |
+| `JsonParsingUtils.extractAndParseJson` (public class in an `internal` package: re-check on upgrade) | Finding the JSON object inside a reply with text around it (specialist replies and supervisor plans). |
+| Supervisor `errorHandler` → `ErrorRecoveryResult.result(...)` | A specialist still ungrounded after its retries becomes `status=error` for the planner instead of failing the turn. |
 | `@V("supervisorContext")` on the supervisor method, `supervisorBuilder.beforeCall`, `TokenWindowChatMemory.alwaysKeepSystemMessageFirst(true)` | Per-turn supervisor context, turn-key clearing, planner token window (§8.9). |
 | `AgentBuilder.systemMessageTransformer(BiFunction<String, InvocationContext, String>)` | Today's date, time zone and locale appended to specialist prompts per call, read from the scope's `RequestContext`. |
 | `PromptTemplate` | Rendering the summarizer and specialist-context prompt files. |
@@ -104,7 +105,9 @@ Considered but not used:
 | `ContextBudget` | No context-assembly budgeting in LangChain4j (`TokenWindowChatMemory` evicts whole messages of one memory; our context is one rendered system-prompt section). |
 | `BudgetCheck` | No startup check that an agent's prompt, tools and loop fit a model's window. |
 | `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
-| `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (an envelope's JSON) as the answer; the user gets that envelope's `answer` (exact match). |
+| `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (a reply's JSON) as the answer; the user gets that reply's `findings` (exact match). |
+| `ResultPages`, `read_result_page` | LangChain4j hands a tool result to the model whole. A result above its page size is kept for the agent call and read page by page, cut by size without parsing (§9.4). |
+| `ToolCallBudget` | One tool-call budget per agent call shared by reads, proposals and page reads; `maxSequentialToolsInvocations` counts round trips, not calls. |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `PlanCheckingChatModel` + `plan-repair` prompt | The supervisor's planner fails the turn on an unparseable plan, an unknown or missing agent name, and returns an empty answer for `done` without a response. It has no guardrail or retry hook (`SupervisorAgentServiceImpl` offers none). The supervisor's model is wrapped: each plan is parsed exactly as LangChain4j parses it (`JsonParsingUtils.extractAndParseJson`, a public class in an `internal` package: re-check on upgrade) and sent back with what was wrong (§16). |
 | `TurnFailedException` | LangChain4j surfaces provider failures as its own exceptions, wrapped in agent-invocation exceptions; a host needs one typed failure with a reason it can word for the user. |
@@ -137,7 +140,7 @@ Considered but not used:
    done in Phase 1.
 3. **When `maxAgentsInvocations` is reached**, LangChain4j returns the *last sub-agent's* raw response, not a
    supervisor-written answer (`SupervisorPlanner.nextAction`). A unit test covers this. Since step 5 that is an
-   envelope's JSON; `AgenticAssistant` shows its `answer` instead (exact match).
+   reply's JSON; `AgenticAssistant` shows its `findings` instead (exact match).
 4. **Sub-agents are fixed at `build()`.** `SupervisorAgentService` has no way to add or remove sub-agents
    later. Adding an agent at runtime means building a new supervisor. AgenticScopes live in a registry owned by
    each built supervisor, so a rebuild also drops in-memory conversations unless memory and scopes are
@@ -303,18 +306,19 @@ returns. The defenses, from source to supervisor:
 
 1. **Tools return little.** Compact JSON, filters, `limit`/`cursor` pagination, an optional
    `detail: summary | full` argument, and `maxResultTokens` in each tool's metadata (framework default).
-2. **No silent truncation.** An over-cap result says so:
+2. **No silent truncation.** A tool's own paging says so:
    `{"truncated": true, "total": 214, "returned": 25, "nextCursor": "…", "hint": "narrow with filters"}`. The LLM
    decides whether to page or narrow.
-3. **Restorable offloading (deferred, not in Phase 2).** Over-cap results are kept in a per-turn result store and
-   returned as a preview plus a `result://<id>` handle, readable with a generic `result_read(handle, cursor)` tool
-   (the Manus "restorable compression" pattern).
+3. **Result pages (built).** A result above its tool's page size (`agentic.tools.max-result-tokens`, or
+   `maxResultTokens` in the tool's metadata) is kept for the current agent call and returned as page 1 with a
+   header; the model reads more with `read_result_page(resultId, page)`. This is the "restorable compression"
+   pattern, scoped to one call.
 4. **Bounded tool loop.** `limits.maxToolCalls` per specialist, through `maxSequentialToolsInvocations`. Clearing
    old tool results inside the loop (Anthropic context editing) isn't possible: `AgentBuilder` doesn't expose
    `chatRequestTransformer`, so the loop is bounded by `maxToolCalls` and the result caps.
-5. **Condensed envelopes.** `specialist-response-v1` has a token cap and carries entity ids and evidence
-   references, not raw data. An oversized envelope goes through the repair loop (the model shortens it); Java
-   never truncates it.
+5. **Findings, not data.** A specialist reply has a size limit (`agentic.envelope.max-tokens`, 1500) and carries the
+   facts its brief asked for, with ids; never raw data. An oversized reply is sent back once to leave out raw data,
+   then accepted; Java never truncates it.
 6. **Lean transcript.** L0 stores answers and envelopes; tool payloads are reached again through the recall agent,
    never replayed into context.
 
@@ -342,8 +346,8 @@ for budgeting.
 | `agentic.memory.recent-turns` | `6` (trimmed by the budget) |
 | `agentic.memory.summary-max-tokens` | `400` |
 | `agentic.memory.summary-model` | `default` |
-| `agentic.memory.planner-max-tokens` | `2000` (replaces `agentic.memory.max-messages`) |
-| `agentic.envelope.max-tokens` | `800` |
+| `agentic.memory.planner-max-tokens` | `8000`: the supervisor's memory within a turn, holding every reply of the turn |
+| `agentic.envelope.max-tokens` | `1500` |
 | `agentic.tools.max-result-tokens` | `2000` (per tool, overridable in tool metadata) |
 | `limits.maxToolCalls` (definition front matter) | `5` |
 
@@ -478,7 +482,7 @@ Names follow ABC's style (`abc_get_…`), valid for every LLM API (OpenAI-compat
   (validator). A definition still using `tools:` fails with a message pointing to `domains:`.
 - Tool problems reach the model as `{"error": {"code", "tool", "message", "hint"}}` with codes `not_found` etc. (from
   `ToolFailure`), `internal_error` (any other exception; details only in the log), `invalid_arguments`,
-  `unknown_tool`, `tool_budget_exhausted`. An oversized result is replaced by `{"truncated": true, …, "hint"}`.
+  `unknown_tool`, `tool_budget_exhausted`. An oversized result comes in pages (§8.5).
 - **Finding:** `new DefaultToolExecutor(object, method, method)` does *not* propagate exceptions: it returns
   `e.getMessage()` as the tool result, which bypasses the error handlers and leaks internals. `BeanToolSource` uses
   `DefaultToolExecutor.builder()…propagateToolExecutionExceptions(true).wrapToolArgumentsExceptions(true)`, the same
@@ -539,36 +543,48 @@ Skills are instructions an agent pulls in only when it needs them (Anthropic's A
   skills. `read_skill_resource` is offered only when one of the agent's skills has extra files.
 - Skill tools are a second LangChain4j `ToolProvider` beside the catalog one. They don't count against
   `maxToolCalls`; `maxToolCallingRoundTrips` is raised by the number of skills so activations can't exhaust it.
-- Sample skills: `abc-response-style` (all three specialists), `project-health-rules` (with
-  `references/indicators.md`), `timesheet-policies`. The policies are sample wording, not ABC's rules.
+- Sample skills: `executive-briefing` and `project-health-rules` (with `references/indicators.md`) for the project
+  specialist, `timesheet-policies`, `write-actions`. The policies are sample wording, not ABC's rules. Presentation
+  rules are not a skill: only the supervisor writes for the user, so they are its include `supervisor-answer-style`.
 - Not used: skill-scoped tools (`Skill.toolProviders()`): tools are bound by domain (§9), not by skill. A catalog tool
   named `activate_skill` or `read_skill_resource` would clash; none exists.
 
-## 11. Specialist responses (Phase 2 step 5)
+## 11. Specialist replies: findings
 
-Every specialist returns `specialist-response-v1` (`SpecialistResponse`): `status` (`complete`, `needs_info`,
-`cannot_handle`, `error`), `answer`, `entities` (`type`, `id`, `name`), `evidence`, `assumptions`, `confidence`
-(`high`/`medium`/`low`), `missingInfo`. The field is `missingInfo` (camelCase, as LangChain4j derives the schema from
-the record), not `missing_info`.
+Every specialist returns `specialist-response-v1` (`SpecialistResponse`). How the supervisor and the specialists
+work together, and why, is in `docs/design-agent-communication.md` and §17.
+
+| Field | |
+|---|---|
+| `status` | required: `complete`, `needs_info`, `needs_confirmation`, `cannot_handle`, `error` |
+| `findings` | required: the facts the brief asked for, for the supervisor (never a message to the user) |
+| `entities` | optional: `{type, id, name}`; an id or a name is enough |
+| `evidence`, `assumptions`, `gaps` | optional |
+
+The old names `answer` and `missingInfo` are still read (`@JsonAlias`).
 
 - **Structured output.** `returnType(SpecialistResponse.class)`. A model profile with `structuredOutput: true`
-  declares `RESPONSE_FORMAT_JSON_SCHEMA`, so LangChain4j sends the record's JSON schema. Otherwise LangChain4j
-  appends "You must answer strictly in the following JSON format" to the task (the fallback path). Both are tested.
-  The `specialist-response` prompt fragment (framework default, overridable) is appended to every specialist prompt.
-- **Validation and repair.** `SpecialistResponseGuardrail` parses with Jackson 3 (a Markdown code fence is
-  tolerated, unknown fields ignored) and checks the shape and the token cap (`agentic.envelope.max-tokens`, 800).
-  On a problem it reprompts with the problems, the expected shape and the rejected reply. LangChain4j sends the
-  repair inside the same call after `[system, task, rejected reply]`; specialists still start every call fresh
-  (tested). `agentic.envelope.repair-retries` (2) bounds the repairs (`maxRetries = repairs + 1`).
-- **Exhausted repairs.** LangChain4j throws `OutputGuardrailException`; the supervisor's `errorHandler` returns
-  `SpecialistResponse.error(...)` as the agent's result, so the planner sees `status=error`. LangChain4j doesn't
-  notify listeners of such a result, so the handler records it itself.
-- **To the supervisor.** The planner reads `output.toString()`, the compact JSON (empty fields left out). The sample
-  supervisor prompt acts on `status`: re-route on `cannot_handle`, ask on `needs_info`, report `error`, never
-  present `assumptions` as facts.
-- **To the host.** `AssistantReply.specialistResults()` lists each specialist's envelope in order, for the transcript
-  and entity register (step 6). The user sees only `answer`.
-- Java never truncates an envelope: an oversized one goes back for condensing.
+  declares `RESPONSE_FORMAT_JSON_SCHEMA`, so LangChain4j sends the record's JSON schema; otherwise LangChain4j
+  appends its JSON format instructions. The framework's `specialist-response` prompt (how to read a brief, what to
+  keep, how to write findings) is appended to every specialist.
+- **Reading a reply** (`SpecialistResponses.read`). The JSON object is found wherever it is in the reply, so text a
+  model or an AI proxy adds around it needs no repair. Only `status` and `findings` are checked; the status is
+  normalised (`"Needs info"` → `needs_info`).
+- **Repair, then plain text** (`SpecialistResponseGuardrail`).
+  - An unreadable reply is sent back once with the problems, the expected shape and the rejected reply.
+  - If it is still unreadable, its text is used as the findings, so a correct answer in the wrong format is not lost.
+  - An oversized reply is sent back once, then accepted.
+  - The repair happens inside the same agent call; nothing reaches the conversation memory.
+- **Grounding**, for specialists with data tools:
+  - `complete` or `needs_confirmation`, or a `needs_info` naming records or citing evidence, without a data-tool
+    call: sent back to look the data up.
+  - A plain `needs_info` question without a data-tool call: one reminder to look it up first. If it asks again, the
+    question stands.
+- **Retries.** `agentic.envelope.repair-retries` (2) bounds how often one reply is sent back in total
+  (`maxRetries = retries + 1`). A specialist still ungrounded after that becomes `status=error` through the
+  supervisor's `errorHandler`; never invented data.
+- **To the host.** `AssistantReply.specialistResults()` lists each specialist's reply in order; they feed the
+  transcript and the entity list.
 
 ## 12. Override folder and hot reload (Phase 2 step 8)
 
@@ -778,3 +794,24 @@ off-topic, no data, propose → Confirm / Cancel, a typed "yes", a topic switch 
 text planted in tool data. Framework invariants are checked on every turn and fail the test; behavior checks are
 reported as pass rates. Results and their classification: `docs/hardening-results.md`.
 
+## 17. How the supervisor and specialists communicate
+
+Design and reasoning: `docs/design-agent-communication.md`. In short:
+
+- **One writer.** Only the supervisor writes for the user. Specialists return findings: facts for the supervisor.
+  Presentation rules are the supervisor's (`supervisor-answer-style`); specialists don't include them.
+- **Briefs.** The supervisor writes each `task` as `GOAL` / `YOUR PART` / `KNOWN` / `RETURN`. A specialist uses the
+  goal to judge what in a large tool result matters, and its skills for what a kind of request needs
+  (`executive-briefing`).
+- **References, not retelling.** When one specialist needs another's result, the supervisor passes ids and values
+  in `KNOWN`; the specialist looks up the details itself.
+- **Completeness is stated.** Findings give totals, what was left out, what was not found and what was cut off;
+  `gaps` lists what the brief asked for and could not be found.
+- **The supervisor keeps every finding of a turn.** Its turn memory (`agentic.memory.planner-max-tokens`, 8000)
+  holds at least three replies of the maximum size; `BudgetCheck` warns at startup if not.
+- **Large results** come in pages (§8.5), and **long conversations** have an outline tool next to search and
+  turns-by-number (`conversation_outline`).
+
+None of this is orchestration in Java: who is briefed, in which order, what is kept and how the answer is written
+are the models' decisions, guided by the prompt files. Java reads replies leniently, checks grounding, keeps pages
+and budgets, and enforces confirmations.

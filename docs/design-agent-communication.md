@@ -1,6 +1,6 @@
 # Design proposal: how the supervisor and specialists communicate
 
-Status: **proposal, for review**. Nothing here is implemented yet.
+Status: **implemented** (2026-12-11). The tool for reading result pages is named `read_result_page`. Still to do: the real-model runs of the new scenarios (section 8, step 4).
 
 ## 1. The problem
 
@@ -342,7 +342,7 @@ model's context window, so the answer is layered:
 | Size of the result | What happens |
 |---|---|
 | Within the tool's limit | Returned as it is. |
-| Above the limit | **Result pages.** The framework keeps the full result for this agent call only and returns page 1 (the first N tokens of the text), plus a note: "This result is about 48,000 tokens; you see part 1 of 24. Call `read_tool_result` with this result's id and a page number for more, or call the tool again with filters." The specialist reads the pages its brief needs and notes what matters from each. The text is cut by size without being parsed, so tool results stay unchecked. |
+| Above the limit | **Result pages.** The framework keeps the full result for this agent call only and returns page 1 (the first N tokens of the text), plus a note: "This result is about 48,000 tokens; you see part 1 of 24. Call `read_result_page` with this result's id and a page number for more, or call the tool again with filters." The specialist reads the pages its brief needs and notes what matters from each. The text is cut by size without being parsed, so tool results stay unchecked. |
 | More than one specialist call can read | The specialist reads what fits and states in its findings and `gaps` which pages it didn't read. The supervisor can split the work: one brief per section ("milestones", "tasks"). Every specialist call starts with an empty context, so several calls can read far more than one. |
 
 ### Supporting pieces
@@ -355,7 +355,7 @@ model's context window, so the answer is layered:
 ### Java
 - **J7.** Keep oversized results for the current agent call, in memory, for the current user only. Discard them when
   the call ends.
-- **J8.** One read-only tool, `read_tool_result(resultId, page)`, offered only when a result was split into pages.
+- **J8.** One read-only tool, `read_result_page(resultId, page)`, offered only when a result was split into pages.
 
 Both are generic, never look inside a result, and replace today's "not returned" behaviour.
 
