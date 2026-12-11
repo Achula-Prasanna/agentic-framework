@@ -21,15 +21,23 @@ public final class BuiltInContextContributors {
         return List.of(user(), page(), summary(), entities(), recentTurns(), pendingActions());
     }
 
-    /** Name, locale, time zone and today's date in the user's time zone, so "last week" can be resolved. */
+    /**
+     * Name, locale, time zone, today's date in the user's time zone and the {@link CalendarRanges} around it, so
+     * "last week" can be resolved.
+     */
     public static ContextContributor user() {
         return named("user", ctx -> {
             UserContext u = ctx.request().user();
+            CalendarRanges ranges = CalendarRanges.around(ctx.now().toLocalDate());
             return "name: " + u.displayName() + "\n"
                     + "locale: " + u.locale().toLanguageTag() + "\n"
                     + "time zone: " + u.timeZone().getId() + "\n"
                     + "today: " + ctx.now().toLocalDate().format(DateTimeFormatter.ISO_LOCAL_DATE) + " ("
-                    + ctx.now().getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ")";
+                    + ctx.now().getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH) + ")\n"
+                    + "this week: " + ranges.thisWeek() + "\n"
+                    + "last week: " + ranges.lastWeek() + "\n"
+                    + "this month: " + ranges.thisMonth() + "\n"
+                    + "next month: " + ranges.nextMonth();
         });
     }
 

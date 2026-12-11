@@ -48,6 +48,10 @@ class ContextRenderingTest {
                 locale: en-US
                 time zone: UTC
                 today: 2026-12-10 (Thursday)
+                this week: 2026-12-07 to 2026-12-13
+                last week: 2026-11-30 to 2026-12-06
+                this month: 2026-12
+                next month: 2027-01
                 </data>
                 <data name="summary">
                 Apollo is RED.

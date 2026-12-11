@@ -90,6 +90,47 @@ rejections). Every change was written only after Confirm, exactly once; Cancel a
 
 The loop itself held in every run: no stuck turns, no timeouts, no writes without Confirm, no lost or duplicated
 actions, and the change flows that all timed out in round 1 now pass 3/3. The remaining misses are answer quality
-from a small local model, except F7 and F8, which were framework gaps and are fixed. Next: a short re-run of the
-scenarios touched by F7 and F8 (time sheet, resources, two specialists, follow-up, no data), then the same suite
-against the production model before go-live.
+from a small local model, except F7 and F8, which were framework gaps and are fixed (re-checked in round 3).
+
+## Round 3 — qwen3-8b, re-check of the scenarios touched by F7 and F8, 2026-12-11
+
+Three short runs, 3 runs per scenario each; every fix found on the way has a deterministic test.
+
+**3a** (after F7, F8; 33 min). Resources 3/3 (round 2: 2/3), "Zeus" says not found 3/3 (1/3), follow-up 3/3. But
+"did I submit last week's timesheet" was 0/3 and "two specialists" weak, which showed two more gaps:
+
+| # | Finding | Kind | Resolution |
+|---|---|---|---|
+| F9 | The specialists had the right week, but the **supervisor** resolved "last week" itself (2026-11-08 to 11-14, all 3 runs) and put the wrong dates into the task; the specialist trusted the task | framework gap (F8 covered only the specialists) | the supervisor's `user` context block gets the same ranges (`CalendarRanges`, shared with the specialist context); the sample supervisor prompt points to them |
+| F10 | A specialist asked "I need the project ID for Apollo" without searching for it; a plain question names no records, so F7 let it through. Asking instead of looking up was the most frequent miss in every round | framework gap | a `needs_info` reply with no data-tool call gets **one** reminder to look it up first; if the specialist asks again, the question stands (some details only the user can give), so it can't loop. Costs one extra call, only in that case. Tests `aReminderToLookUpLetsTheSpecialistSearchInsteadOfAsking`, `aQuestionAskedWithoutLookingGetsOneReminderThenStands`, `aQuestionAfterLookingSomethingUpNeedsNoReminder` |
+
+**3b** (after F9, F10; 36 min). Dates right in every run (2026-11-30 to 12-06; resources: January 2027). The reminder
+fired 6 times. Results: resources 3/3, follow-up 3/3, no data 3/3 on every check, asks when missing 3/3 / 2/3, two
+specialists 3/3, 3/3, 1/3, 2/3. "Did I submit" was still 0/3, for a new reason:
+
+| # | Finding | Kind | Resolution |
+|---|---|---|---|
+| F11 | The time specialist searched with `status=SUBMITTED`; on no match `abc_search_timesheets` said "a week without a time sheet has not been started", which is false when a draft exists, and the model repeated it | tool flaw (`agentic-abc`: a misleading tool message) | an empty search with a status filter now says other statuses may exist and to search without the filter; the tool description says to search without status for "did I submit". Test `anEmptyStatusFilteredSearchDoesNotClaimTheWeekWasNeverStarted` |
+
+**3c** (after F11; 19 min):
+
+| Scenario | Check | Passed |
+|---|---|---|
+| route: my time sheet | time specialist / says not submitted | 3/3, 3/3 (2 of 3 name draft 50002) |
+| two specialists | project / time specialist / says RED / mentions draft | 3/3, 3/3, 3/3, 3/3 |
+
+Framework invariants: no violations in any round-3 run; no failed or timed-out turns.
+
+| # | Remaining model limitations (qwen3-8b) | |
+|---|---|---|
+| M9 | The supervisor sometimes calls specialists it doesn't need (resource specialist, the diagnostic echo agent, the history agent several times); bounded by the iteration limit, answers stay correct | model limitation |
+| M10 | Some answers hedge ("you may have a draft") or drop a detail (health status) instead of stating what the tool returned | model limitation |
+| M11 | "Log some hours": even after the reminder, the specialist asks for ids instead of looking up the draft time sheet | model limitation; the question is legitimate, nothing is proposed |
+
+### Where hardening stands
+
+Over rounds 1–3 the real model found 11 framework or tool gaps (F1–F11); all are fixed with deterministic tests.
+The loop held in every run since round 2: no stuck turns, no writes without Confirm, no lost or duplicated actions,
+no untyped failures. What remains is answer quality from a small local model (M1–M11). Before go-live, run the same
+suite against the production model (`LMSTUDIO_MODEL` / the production profile): it should pass most behavior checks
+3/3, and any new framework flaw it shows gets the same treatment.

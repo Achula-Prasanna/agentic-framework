@@ -94,6 +94,7 @@ Considered but not used:
 | `ConversationTranscript` (+ in-memory), `Turn`, `ConversationSummary`, `EntityRegister`, `ConversationSummarizer`, `MemorySettings` | LangChain4j's `ChatMemory` stores messages for one model; it has no transcript of user-facing turns, no rolling summary of a multi-agent conversation and no entity register. |
 | `ContextContributor`, `SupervisorContextRenderer`, `BuiltInContextContributors`, `ConversationContext` | No way to compose a supervisor context from named data blocks; `PromptTemplate` fills variables but has no pluggable contributors. |
 | `SpecialistContext` | The transformer hook exists; reading the user from the scope and the wording file are ours. |
+| `CalendarRanges` | This/last week and this/next month around a date, for the supervisor and specialist context. Plain `java.time` arithmetic; nothing in LangChain4j to reuse. |
 | `ConversationHistoryTools` | Recall over our transcript; LangChain4j's `ContentRetriever` is for document RAG (Phase 7 may put one behind the same tools). |
 | `FileSystemDefinitionSource`, `CompositeDefinitionSource`, `PromptFragments` | Our definition format, so our sources; one prompt lookup chain shared by all sources (disk → classpath → framework defaults). |
 | `AgenticSystemFactory`, `AgenticSystemHolder`, `DefinitionWatcher` | LangChain4j's supervisor has fixed sub-agents (limitation 4); a new graph is built and swapped atomically. `WatchService` + debounce is plain JDK. |
@@ -764,6 +765,8 @@ framework's job is invariant 1–4: the turn ends cleanly with `MODEL_UNAVAILABL
 | With a real model (qwen3-8b), a specialist sometimes answered `complete` without calling any tool, with invented data (Apollo "GREEN", a made-up manager) | the envelope guardrail checks grounding: a specialist that has data tools must have called one in this call before answering `complete` or `needs_confirmation`; otherwise it is sent back to look the data up (LangChain4j runs the tool calls of the repaired reply). If it never does, its result becomes `status=error`, never invented data |
 | A specialist asked the user to choose between records it never looked up ("two projects called Apollo", one of them invented) | a `needs_info` reply that names entities or cites evidence must rest on a tool call as well; a plain question needs none |
 | Specialists got only today's date and resolved "last week" wrongly (small models get calendar arithmetic wrong) | the specialist context also gives this week, last week, this month and next month as dates (ISO weeks); which one a question means is still the model's call |
+| The supervisor resolved "last week" itself, without the ranges, and passed wrong dates in the task | the supervisor's `user` context block has the same ranges (`CalendarRanges`) |
+| Specialists asked the user for ids they could have searched for | a `needs_info` reply with no data-tool call gets one reminder to look it up first; asked again, the question stands |
 
 **Diagnosis.** Logger `io.github.achulaprasanna.agentic.trace` at DEBUG logs every model call in full (messages, the
 tools offered, response format, reply); `dev.langchain4j.agentic.supervisor` at INFO logs each plan. Both are on in

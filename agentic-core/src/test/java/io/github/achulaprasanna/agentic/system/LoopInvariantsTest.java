@@ -272,14 +272,49 @@ class LoopInvariantsTest {
     }
 
     @Test
-    void answersThatClaimNoDataNeedNoToolCall() {
+    void aQuestionAskedWithoutLookingGetsOneReminderThenStands() {
         start(Map.of());
         model("default").plan(GAMMA, done("Which project do you mean?"));
-        model("fast").specialist(ScriptedChatModel.envelope("needs_info", "Which project do you mean?"));
+        model("fast").specialist(
+                ScriptedChatModel.envelope("needs_info", "Which project do you mean?"),
+                ScriptedChatModel.envelope("needs_info", "Which project do you mean?"));
 
-        assistant.chat(request("c1"), "How is my project?");
+        AssistantReply reply = assistant.chat(request("c1"), "How is my project?");
 
-        assertThat(model("fast").requests()).hasSize(1);
+        assertThat(model("fast").requests()).hasSize(2);
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().status()).isEqualTo("needs_info"));
+        assertThat(ctx.getBean(TestTools.class).calls).isEmpty();
+    }
+
+    @Test
+    void aReminderToLookUpLetsTheSpecialistSearchInsteadOfAsking() {
+        // seen with qwen3-8b: "I need the project ID for Apollo" without searching for it
+        start(Map.of());
+        model("default").plan(GAMMA, done("Apollo is red."));
+        model("fast").specialist(
+                ScriptedChatModel.envelope("needs_info", "What is the project id of Apollo?"),
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                ScriptedChatModel.envelope("complete", "Project 30123 (Apollo) is red."));
+
+        AssistantReply reply = assistant.chat(request("c1"), "How is Apollo?");
+
+        assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().status()).isEqualTo("complete"));
+    }
+
+    @Test
+    void aQuestionAfterLookingSomethingUpNeedsNoReminder() {
+        start(Map.of());
+        model("default").plan(GAMMA, done("Which week?"));
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                ScriptedChatModel.envelope("needs_info", "Which week do you mean?"));
+
+        assistant.chat(request("c1"), "Hours on 30123?");
+
+        assertThat(model("fast").requests()).hasSize(2); // the tool round trip, no reminder
     }
 
     @Test

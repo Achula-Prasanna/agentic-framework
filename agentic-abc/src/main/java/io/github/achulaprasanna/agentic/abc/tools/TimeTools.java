@@ -26,7 +26,8 @@ public class TimeTools {
     @Tool(name = "abc_search_timesheets", value = """
             Finds weekly time sheets, newest first: period, status (DRAFT, SUBMITTED, APPROVED, REJECTED), total \
             hours and submission date. Without resourceId it returns the current user's own time sheets, so use \
-            it for questions like 'did I submit my time sheet'. A DRAFT time sheet has not been submitted.""",
+            it for questions like 'did I submit my time sheet' (search without status, so a DRAFT shows up). A DRAFT \
+            time sheet has not been submitted.""",
             metadata = """
             {"domainHint": "timesheet", "readOnlyHint": true}""")
     public String searchTimesheets(
@@ -41,8 +42,11 @@ public class TimeTools {
             AgenticScope scope) {
         var query = new TimeGateway.TimesheetQuery(optional(resourceId), date("from", from, false),
                 date("to", to, false), optional(status));
-        return page(gateway.searchTimesheets(user(scope), query, pageRequest(limit, cursor)),
-                "No time sheet matches. A week without a time sheet has not been started.");
+        return page(gateway.searchTimesheets(user(scope), query, pageRequest(limit, cursor)), status == null
+                || status.isBlank()
+                        ? "No time sheet matches. A week without a time sheet has not been started."
+                        : "No time sheet with status " + status + " matches. Time sheets in other statuses may "
+                                + "exist: search without status to see them.");
     }
 
     @Tool(name = "abc_get_timesheet", value = """

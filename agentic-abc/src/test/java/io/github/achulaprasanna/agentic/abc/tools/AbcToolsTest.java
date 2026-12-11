@@ -108,6 +108,17 @@ class AbcToolsTest {
     }
 
     @Test
+    void anEmptyStatusFilteredSearchDoesNotClaimTheWeekWasNeverStarted() {
+        // seen with qwen3-8b: status=SUBMITTED found nothing, the answer said "not started" though a draft existed
+        var demo = scopeFor(RequestContext.of("c2", MockAbcGatewayTest.DEMO));
+        assertThat(time.searchTimesheets(null, "2026-11-30", "2026-12-06", "SUBMITTED", null, null, demo))
+                .contains("\"total\":0", "search without status")
+                .doesNotContain("has not been started");
+        assertThat(time.searchTimesheets(null, "2026-11-30", "2026-12-06", null, null, null, demo))
+                .contains("\"status\":\"DRAFT\"");
+    }
+
+    @Test
     void badArgumentsAndUnknownIdsAreToolFailuresTheModelCanAct() {
         assertThatThrownBy(() -> projects.getProject("999", scope))
                 .isInstanceOfSatisfying(ToolFailure.class, f -> assertThat(f.code()).isEqualTo("not_found"))

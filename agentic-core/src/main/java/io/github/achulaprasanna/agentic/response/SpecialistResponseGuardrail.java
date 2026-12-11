@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic.response;
 
 import java.util.Set;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.data.message.AiMessage;
@@ -15,7 +16,9 @@ import dev.langchain4j.model.TokenCountEstimator;
  * that has data tools must also have called one before answering {@code complete} or {@code needs_confirmation},
  * or before a {@code needs_info} question that names records or cites evidence (such as "there are two projects
  * called Apollo"): "answers only from tool results". Otherwise it is asked to look the data up first. A plain
- * question that claims nothing about the data ("how many hours?") needs no tool call. LangChain4j
+ * question that claims nothing about the data ("which project?") asked without any tool call gets one reminder to
+ * look it up first (real models often ask for an id they could have searched for); if it asks again, the question
+ * stands, since some details only the user can give. LangChain4j
  * bounds the repairs ({@code OutputGuardrailsConfig.maxRetries}) and throws when they run out; the supervisor's error
  * handler then substitutes a {@code status=error} envelope.
  *
@@ -52,6 +55,10 @@ public class SpecialistResponseGuardrail implements OutputGuardrail {
         if (sent != null && claimsData(response) && offersDataTools(sent) && !calledDataTool(sent)) {
             return reprompt("answered '" + response.status() + "' without calling a tool", groundingPrompt(response));
         }
+        if (sent != null && SpecialistResponse.Status.NEEDS_INFO.equals(response.status()) && offersDataTools(sent)
+                && !calledDataTool(sent) && !reminded(sent)) {
+            return reprompt("asked the user without looking anything up", LOOK_UP_FIRST);
+        }
         return shape;
     }
 
@@ -72,6 +79,17 @@ public class SpecialistResponseGuardrail implements OutputGuardrail {
     static boolean calledDataTool(ChatRequest request) {
         return request.messages().stream()
                 .anyMatch(m -> m instanceof ToolExecutionResultMessage r && !SKILL_TOOLS.contains(r.toolName()));
+    }
+
+    static final String LOOK_UP_FIRST = """
+            You are asking the user a question without having called any of your tools. If your tools can find what \
+            you are asking for (for example search by name instead of asking for an id), call them now and answer. \
+            If only the user can tell you, reply again with the same question.""";
+
+    /** The look-up reminder was already sent in this call: a second question stands. */
+    static boolean reminded(ChatRequest request) {
+        return request.messages().stream()
+                .anyMatch(m -> m instanceof UserMessage u && u.hasSingleText() && LOOK_UP_FIRST.equals(u.singleText()));
     }
 
     static String groundingPrompt(SpecialistResponse rejected) {

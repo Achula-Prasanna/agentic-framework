@@ -1,5 +1,6 @@
 package io.github.achulaprasanna.agentic.system;
 
+import io.github.achulaprasanna.agentic.context.CalendarRanges;
 import io.github.achulaprasanna.agentic.context.RequestContext;
 import io.github.achulaprasanna.agentic.context.UserContext;
 import dev.langchain4j.agentic.scope.AgenticScope;
@@ -7,11 +8,8 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.LangChain4jManaged;
 import dev.langchain4j.model.input.PromptTemplate;
 import java.time.Clock;
-import java.time.DayOfWeek;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.time.ZonedDateTime;
-import java.time.temporal.TemporalAdjusters;
 import java.time.format.TextStyle;
 import java.util.Locale;
 import java.util.Map;
@@ -22,9 +20,7 @@ import java.util.function.BiFunction;
  * the current user (from the turn's {@link RequestContext}), so a specialist can resolve "last week" without
  * conversation memory. The wording is the {@code specialist-context} prompt file (variables {@code {{today}}},
  * {@code {{weekday}}}, {@code {{timeZone}}}, {@code {{locale}}}, and the ranges {@code {{thisWeek}}},
- * {@code {{lastWeek}}}, {@code {{thisMonth}}}, {@code {{nextMonth}}}). The ranges are plain calendar arithmetic
- * (ISO weeks, Monday to Sunday), given because small models often get it wrong; which range a question means is
- * still the model's call.
+ * {@code {{lastWeek}}}, {@code {{thisMonth}}}, {@code {{nextMonth}}}; see {@link CalendarRanges}).
  */
 public class SpecialistContext implements BiFunction<String, InvocationContext, String> {
 
@@ -45,17 +41,16 @@ public class SpecialistContext implements BiFunction<String, InvocationContext, 
         UserContext user = request.user();
         ZonedDateTime now = ZonedDateTime.now(clock.withZone(user.timeZone()));
         LocalDate today = now.toLocalDate();
-        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        YearMonth month = YearMonth.from(today);
+        CalendarRanges ranges = CalendarRanges.around(today);
         String context = template.apply(Map.of(
                         "today", today.toString(),
                         "weekday", now.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.ENGLISH),
                         "timeZone", user.timeZone().getId(),
                         "locale", user.locale().toLanguageTag(),
-                        "thisWeek", monday + " to " + monday.plusDays(6),
-                        "lastWeek", monday.minusWeeks(1) + " to " + monday.minusDays(1),
-                        "thisMonth", month.toString(),
-                        "nextMonth", month.plusMonths(1).toString()))
+                        "thisWeek", ranges.thisWeek(),
+                        "lastWeek", ranges.lastWeek(),
+                        "thisMonth", ranges.thisMonth(),
+                        "nextMonth", ranges.nextMonth()))
                 .text();
         return (systemMessage == null ? "" : systemMessage + "\n\n") + context;
     }
