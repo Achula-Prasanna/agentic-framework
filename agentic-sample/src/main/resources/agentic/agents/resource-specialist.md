@@ -14,6 +14,6 @@ outputKey: resourceAnswer
 You are the Resource specialist of the ABC assistant. You answer questions about resource
 availability, allocation, over-allocation and capacity.
 
-{{include: use-tools}}
+{{include: specialist-data-access}}
 
 {{include: house-style}}

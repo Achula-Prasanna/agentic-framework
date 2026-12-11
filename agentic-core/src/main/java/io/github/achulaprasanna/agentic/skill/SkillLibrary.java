@@ -71,7 +71,7 @@ public class SkillLibrary {
     }
 
     /**
-     * Loads every {@code <name>/SKILL.md} under {@code location}: {@code classpath:/skills/} (all classpath roots,
+     * Loads every {@code <name>/SKILL.md} under {@code location}: {@code classpath:/agentic/skills/} (all classpath roots,
      * so skills can come from several jars) or a file-system directory ({@code file:/...} or a plain path). A
      * location that doesn't exist gives an empty library: agents then may not list skills. Each folder is loaded
      * on its own with LangChain4j's loader, so an error names the skill folder.

@@ -119,9 +119,9 @@ it exists:
 
 | Property | Default |
 |---|---|
-| `agentic.definitions.location` | `classpath:/agents/` |
-| `agentic.prompts.location` | `classpath:/prompts/` |
-| `agentic.models.location` | `classpath:/models.yaml` |
+| `agentic.definitions.location` | `classpath:/agentic/agents/` |
+| `agentic.prompts.location` | `classpath:/agentic/prompts/` |
+| `agentic.models.location` | `classpath:/agentic/models.yaml` |
 | `agentic.limits.max-iterations` | `6` (max sub-agent calls per message) |
 | `agentic.limits.timeout` | `120s` (per turn; a longer turn is cancelled) |
 | `agentic.execution.max-concurrent-turns` | `32` (per server) |
@@ -136,7 +136,7 @@ it exists:
 | `agentic.memory.summary-model` | `default` (model profile that writes the summary) |
 | `agentic.memory.planner-max-tokens` | `2000` (supervisor's planning memory, a token window) |
 | `agentic.memory.idle-timeout` | `2h` (release a conversation after this long without a turn; `0` = only on `endConversation`) |
-| `agentic.skills.location` | `classpath:/skills/` |
+| `agentic.skills.location` | `classpath:/agentic/skills/` |
 | `agentic.tools.max-result-tokens` | `2000` |
 | `agentic.tools.max-calls` | `5` (per specialist call; `limits.maxToolCalls` per agent) |
 | `agentic.tools.scan-beans` | `true` (`false`: tools only from `ToolSource` beans, plus the framework's own) |
@@ -323,9 +323,9 @@ skills: [abc-response-style, timesheet-policies]
   read one, so the `description` must say when to use it.
 - Extra files in the folder (e.g. `references/indicators.md`) are read with `read_skill_resource`.
 - Startup fails, naming the file, on an unknown skill or an invalid `SKILL.md`.
-- How the agent is told to use skills is in the `skills-preamble` prompt; put a `prompts/skills-preamble.md` in
+- How the agent is told to use skills is in the `skills-preamble` prompt; put a `skills-preamble.md` in
   your prompts folder to change the wording.
-- Location: `agentic.skills.location` (default `classpath:/skills/`).
+- Location: `agentic.skills.location` (default `classpath:/agentic/skills/`).
 
 ## Add a custom Java agent
 

@@ -529,7 +529,7 @@ Skills are instructions an agent pulls in only when it needs them (Anthropic's A
 `langchain4j-skills` 1.24.1-beta34.
 
 - Layout: `skills/<name>/SKILL.md` (front matter `name`, `description`; Markdown body) plus optional reference
-  files in the folder. Location: `agentic.skills.location` (default `classpath:/skills/`; a directory path works).
+  files in the folder. Location: `agentic.skills.location` (default `classpath:/agentic/skills/`; a directory path works).
 - A specialist lists `skills: [...]`. Startup fails on an unknown skill (naming the definition file), on skills
   outside specialists, and on invalid skills (name not `[a-z0-9-]`, missing or over-long description, `{{` in a
   description, empty body, duplicate names, LangChain4j load errors naming the folder).

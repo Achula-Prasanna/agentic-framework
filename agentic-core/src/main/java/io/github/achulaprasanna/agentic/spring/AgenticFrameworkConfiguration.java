@@ -72,9 +72,9 @@ import org.springframework.core.task.TaskDecorator;
  * {@code classpath:agentic.properties} is loaded if present.
  *
  * <pre>
- * agentic.definitions.location = classpath:/agents/
- * agentic.prompts.location     = classpath:/prompts/
- * agentic.models.location      = classpath:/models.yaml
+ * agentic.definitions.location = classpath:/agentic/agents/
+ * agentic.prompts.location     = classpath:/agentic/prompts/
+ * agentic.models.location      = classpath:/agentic/models.yaml
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s     (per turn; a longer turn is cancelled)
  * agentic.execution.max-concurrent-turns          = 32
@@ -91,7 +91,7 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.tools.scan-beans       = true     (false: only the framework's tools and ToolSource beans)
- * agentic.skills.location        = classpath:/skills/
+ * agentic.skills.location        = classpath:/agentic/skills/
  * agentic.envelope.max-tokens    = 800
  * agentic.envelope.repair-retries = 2
  * agentic.definitions.directory  = (none)   folder with agents/, prompts/, skills/ that override the classpath
@@ -185,9 +185,9 @@ public class AgenticFrameworkConfiguration {
         Path directory = overrideDirectory(env);
         PromptFragments fragments = PromptFragments.of(
                 directory == null ? null : directory.resolve("prompts"),
-                env.getProperty("agentic.prompts.location", "classpath:/prompts/"));
+                env.getProperty("agentic.prompts.location", "classpath:/agentic/prompts/"));
         DefinitionSource classpath = new ClasspathDefinitionSource(new PathMatchingResourcePatternResolver(),
-                env.getProperty("agentic.definitions.location", "classpath:/agents/"), fragments);
+                env.getProperty("agentic.definitions.location", "classpath:/agentic/agents/"), fragments);
         if (directory == null) {
             return classpath;
         }
@@ -206,7 +206,7 @@ public class AgenticFrameworkConfiguration {
             ResourceLoader resourceLoader,
             ListableBeanFactory beanFactory,
             AgenticRuntime agenticRuntime) {
-        String location = env.getProperty("agentic.models.location", "classpath:/models.yaml");
+        String location = env.getProperty("agentic.models.location", "classpath:/agentic/models.yaml");
         Resource resource = resourceLoader.getResource(location);
         if (!resource.exists()) {
             throw new DefinitionException(location + ": model profiles file not found");
@@ -315,7 +315,7 @@ public class AgenticFrameworkConfiguration {
             SupervisorContextRenderer agenticSupervisorContextRenderer,
             ContextBudget agenticContextBudget) {
         List<String> skillLocations = new ArrayList<>();
-        skillLocations.add(env.getProperty("agentic.skills.location", "classpath:/skills/"));
+        skillLocations.add(env.getProperty("agentic.skills.location", "classpath:/agentic/skills/"));
         Path directory = overrideDirectory(env);
         if (directory != null) {
             skillLocations.add(directory.resolve("skills").toString());

@@ -14,8 +14,8 @@ import org.springframework.core.io.support.ResourcePatternResolver;
 
 /**
  * Loads every {@code *.md} and {@code *.json} file directly under a classpath folder (default
- * {@code classpath:/agents/}), one file = one agent. Shared fragments for {@code {{include: name}}} are read from
- * {@code classpath:/prompts/} as {@code name}, {@code name.md} or {@code name.txt}.
+ * {@code classpath:/agentic/agents/}), one file = one agent. Shared fragments for {@code {{include: name}}} are read from
+ * {@code classpath:/agentic/prompts/} as {@code name}, {@code name.md} or {@code name.txt}.
  */
 public class ClasspathDefinitionSource implements DefinitionSource {
 
