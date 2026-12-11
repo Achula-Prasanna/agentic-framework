@@ -386,7 +386,7 @@ for budgeting.
   Each is rendered as `<data name="...">…</data>` (`(none)` when empty; `</data` inside content neutralised).
   Startup fails on an unknown `{{context: name}}` or any other `{{` in the supervisor template.
 - **Specialists** stay without conversation memory; `specialist-context` (`{{today}}`, `{{weekday}}`,
-  `{{timeZone}}`, `{{locale}}`) is appended per call. A repair (step 5) happens inside one call only.
+  `{{timeZone}}`, `{{locale}}`, `{{thisWeek}}`, `{{lastWeek}}`, `{{thisMonth}}`, `{{nextMonth}}`) is appended per call. A repair (step 5) happens inside one call only.
 - Tested: context changes per turn; one system message, first; turn keys cleared; entities from envelopes reach the
   next context; summary replaces folded turns while L0 keeps all; a specialist sees only its prompt and task; dates
   across time zones.
@@ -762,6 +762,8 @@ framework's job is invariant 1–4: the turn ends cleanly with `MODEL_UNAVAILABL
 | A turn interrupted by a cancel or timeout was logged as an internal error with a stack trace | logged once as cancelled/timed out; `INTERNAL` is reserved for real failures |
 | Right after a timeout, the next message got a bare "already has a turn running" while the worker stopped | the rejection says the previous turn is still stopping; the conversation frees when the worker exits (milliseconds with the JDK HTTP client) |
 | With a real model (qwen3-8b), a specialist sometimes answered `complete` without calling any tool, with invented data (Apollo "GREEN", a made-up manager) | the envelope guardrail checks grounding: a specialist that has data tools must have called one in this call before answering `complete` or `needs_confirmation`; otherwise it is sent back to look the data up (LangChain4j runs the tool calls of the repaired reply). If it never does, its result becomes `status=error`, never invented data |
+| A specialist asked the user to choose between records it never looked up ("two projects called Apollo", one of them invented) | a `needs_info` reply that names entities or cites evidence must rest on a tool call as well; a plain question needs none |
+| Specialists got only today's date and resolved "last week" wrongly (small models get calendar arithmetic wrong) | the specialist context also gives this week, last week, this month and next month as dates (ISO weeks); which one a question means is still the model's call |
 
 **Diagnosis.** Logger `io.github.achulaprasanna.agentic.trace` at DEBUG logs every model call in full (messages, the
 tools offered, response format, reply); `dev.langchain4j.agentic.supervisor` at INFO logs each plan. Both are on in

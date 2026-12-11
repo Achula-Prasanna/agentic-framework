@@ -12,8 +12,10 @@ import dev.langchain4j.model.TokenCountEstimator;
 /**
  * LangChain4j output guardrail on every specialist: accepts a valid envelope (handing LangChain4j the parsed
  * {@link SpecialistResponse}, so LangChain4j's own parser isn't used) or asks the model to repair it. A specialist
- * that has data tools must also have called one before answering {@code complete} or {@code needs_confirmation}
- * ("answers only from tool results"); otherwise it is asked to look the data up first. LangChain4j
+ * that has data tools must also have called one before answering {@code complete} or {@code needs_confirmation},
+ * or before a {@code needs_info} question that names records or cites evidence (such as "there are two projects
+ * called Apollo"): "answers only from tool results". Otherwise it is asked to look the data up first. A plain
+ * question that claims nothing about the data ("how many hours?") needs no tool call. LangChain4j
  * bounds the repairs ({@code OutputGuardrailsConfig.maxRetries}) and throws when they run out; the supervisor's error
  * handler then substitutes a {@code status=error} envelope.
  *
@@ -47,10 +49,17 @@ public class SpecialistResponseGuardrail implements OutputGuardrail {
         SpecialistResponse response = SpecialistResponses.validate(
                 request.responseFromLLM().aiMessage().text(), maxTokens, estimator).response();
         ChatRequest sent = request.chatRequest();
-        if (sent != null && GROUNDED.contains(response.status()) && offersDataTools(sent) && !calledDataTool(sent)) {
+        if (sent != null && claimsData(response) && offersDataTools(sent) && !calledDataTool(sent)) {
             return reprompt("answered '" + response.status() + "' without calling a tool", groundingPrompt(response));
         }
         return shape;
+    }
+
+    /** The reply states something about the data, so it must rest on a tool call. */
+    static boolean claimsData(SpecialistResponse response) {
+        return GROUNDED.contains(response.status())
+                || (SpecialistResponse.Status.NEEDS_INFO.equals(response.status())
+                        && !(response.entities().isEmpty() && response.evidence().isEmpty()));
     }
 
     /** The agent was offered tools that read or change data (not only skill tools). */
@@ -70,7 +79,8 @@ public class SpecialistResponseGuardrail implements OutputGuardrail {
                 Your reply has status "%s", but you have not called any of your tools for this task, so it does not \
                 rest on data. Never answer from memory or examples. Call the tools you need now, then reply again \
                 with the JSON object, using only what the tools returned. If your tools can't answer it, reply with \
-                status "cannot_handle" or "error" and say why."""
+                status "cannot_handle" or "error" and say why. If you only need to ask the user something, ask it \
+                with status "needs_info" and no entities or evidence."""
                 .formatted(rejected.status());
     }
 

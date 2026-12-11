@@ -4,6 +4,7 @@ import static io.github.achulaprasanna.agentic.support.TestUsers.request;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import io.github.achulaprasanna.agentic.AgenticAssistant;
@@ -279,6 +280,25 @@ class LoopInvariantsTest {
         assistant.chat(request("c1"), "How is my project?");
 
         assertThat(model("fast").requests()).hasSize(1);
+    }
+
+    @Test
+    void aQuestionAboutRecordsNeverLookedUpIsSentBackToUseItsTools() {
+        // seen with qwen3-8b: "there are two projects called Apollo" with no tool call, naming one that doesn't exist
+        start(Map.of());
+        model("default").plan(GAMMA, done("Apollo is red."));
+        model("fast").specialist(
+                AiMessage.from("""
+                        {"status": "needs_info", "answer": "Which Apollo: 30123 or 30199 (Apollo 2.0)?",
+                         "entities": [{"type": "project", "id": "30199", "name": "Apollo 2.0"}]}"""),
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                ScriptedChatModel.envelope("complete", "Project 30123 (Apollo) is red."));
+
+        AssistantReply reply = assistant.chat(request("c1"), "How is Apollo?");
+
+        assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().status()).isEqualTo("complete"));
     }
 }
 

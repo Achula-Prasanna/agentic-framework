@@ -115,4 +115,24 @@ class ContextRenderingTest {
         assertThat(context.apply("Prompt.", InvocationContext.builder().managedParameters(Map.of()).build()))
                 .isEqualTo("Prompt.");
     }
+
+    @Test
+    void specialistsGetWeekAndMonthRanges() {
+        // Friday 11 Dec 2026; on a Monday the week starts that same day, and December rolls into the next year
+        var context = new SpecialistContext("{{thisWeek}} | {{lastWeek}} | {{thisMonth}} | {{nextMonth}}",
+                Clock.fixed(Instant.parse("2026-12-11T09:00:00Z"), ZoneId.of("UTC")));
+        AgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState(RequestContext.SCOPE_KEY, RequestContext.of("c1",
+                new UserContext("u", "U", Locale.UK, ZoneId.of("UTC"))));
+        InvocationContext invocation = InvocationContext.builder()
+                .managedParameters(Map.of(AgenticScope.class, scope))
+                .build();
+
+        assertThat(context.apply(null, invocation)).isEqualTo(
+                "2026-12-07 to 2026-12-13 | 2026-11-30 to 2026-12-06 | 2026-12 | 2027-01");
+
+        var monday = new SpecialistContext("{{thisWeek}}",
+                Clock.fixed(Instant.parse("2026-12-07T09:00:00Z"), ZoneId.of("UTC")));
+        assertThat(monday.apply(null, invocation)).isEqualTo("2026-12-07 to 2026-12-13");
+    }
 }

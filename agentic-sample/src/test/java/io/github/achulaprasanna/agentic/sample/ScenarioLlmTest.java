@@ -144,7 +144,7 @@ class ScenarioLlmTest {
                 new Scenario("no data: says so", List.of(new Say("What's the health of project Zeus?")),
                         List.of(check("no project entity", r -> !r.entity(0, "30123") && !r.entity(0, "30124")),
                                 check("says not found", r -> containsAny(r.answer(0), "not found", "no project",
-                                        "couldn't find", "could not find", "doesn't exist", "does not exist",
+                                        "couldn't find", "could not find", "not be found", "nothing was found", "doesn't exist", "does not exist",
                                         "no matching", "unable to find", "wasn't found", "no information")),
                                 check("doesn't invent a status", r -> !containsAny(r.answer(0), "is green",
                                         "is red", "is amber")))),
