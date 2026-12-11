@@ -75,7 +75,7 @@ retries, rate limits, budgets and content filters are the AI proxy's job, not th
 - [x] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
 - [x] Phase 3a — Thread handling (bounded execution, per-server and per-user caps, cancellation, timeouts)
 - [x] Phase 5 — Write actions with human confirmation (pause/resume, audit), in memory first
-- [ ] Hardening — Real-model tests, loop invariants, fault injection (`phase-hardening-real-models.md`)
+- [x] Hardening — Real-model tests, loop invariants, fault injection (`phase-hardening-real-models.md`)
 - [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory, pending actions)
 - [ ] Phase 8 — Observability, evals, production chat UI
 - [ ] Phase 3b — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
