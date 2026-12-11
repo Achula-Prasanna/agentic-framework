@@ -1,115 +1,130 @@
 package io.github.achulaprasanna.agentic.response;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
+import dev.langchain4j.internal.JsonParsingUtils;
+import dev.langchain4j.model.TokenCountEstimator;
 import io.github.achulaprasanna.agentic.response.SpecialistResponse.EntityRef;
 import io.github.achulaprasanna.agentic.response.SpecialistResponse.Status;
-import dev.langchain4j.model.TokenCountEstimator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Parsing and shape validation of {@link SpecialistResponse}. No judgement of content. */
+/**
+ * Reading a specialist's reply into a {@link SpecialistResponse}. Lenient by design, because replies pass through
+ * models and proxies that add text: the JSON object is found wherever it is in the reply, and only {@code status}
+ * and {@code findings} are required. Nothing in the content is judged.
+ */
 public final class SpecialistResponses {
-
-    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SpecialistResponses.class);
 
     private static final ObjectMapper JSON = JsonMapper.builder()
             .changeDefaultPropertyInclusion(incl -> incl.withValueInclusion(JsonInclude.Include.NON_EMPTY))
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .build();
-    static final Set<String> CONFIDENCE = Set.of("high", "medium", "low");
 
     private SpecialistResponses() {}
 
-    /** The outcome of {@link #validate}: the parsed envelope, or the problems to send back to the model. */
-    public record Validation(SpecialistResponse response, List<String> problems) {
+    /**
+     * The outcome of {@link #read}.
+     *
+     * @param response what could be read: non-null when {@code status} and {@code findings} are usable, even if the
+     *                 reply is over the size limit
+     * @param problems what to send back to the model in a repair; empty when the reply is fine
+     */
+    public record Reading(SpecialistResponse response, List<String> problems) {
         public boolean isValid() {
             return problems.isEmpty();
         }
     }
 
     /**
-     * Parses the model's reply and checks its shape: a JSON object (a Markdown code fence around it is tolerated),
-     * a known {@code status}, a non-blank {@code answer}, a known confidence, and a size within {@code maxTokens}.
-     * Entity entries without type or id are dropped (logged), not rejected.
+     * Reads a reply: finds the JSON object in it (text or a code fence around it is ignored), requires a known
+     * {@code status} and non-blank {@code findings}, drops entity entries with neither id nor name, and checks the
+     * size against {@code maxTokens}.
      */
-    public static Validation validate(String text, int maxTokens, TokenCountEstimator estimator) {
-        String json = stripCodeFence(text == null ? "" : text.strip());
-        SpecialistResponse response;
+    public static Reading read(String text, int maxTokens, TokenCountEstimator estimator) {
+        JsonNode node = findJsonObject(text == null ? "" : text);
+        if (node == null) {
+            return new Reading(null, List.of("the reply must contain one JSON object"));
+        }
+        SpecialistResponse parsed;
         try {
-            JsonNode node = JSON.readTree(json);
-            if (node == null || !node.isObject()) {
-                return invalid("the reply must be one JSON object, with no text before or after it");
-            }
-            response = JSON.treeToValue(node, SpecialistResponse.class);
-        } catch (JacksonException e) {
-            return invalid("the reply is not valid JSON for the envelope: " + firstLine(e.getOriginalMessage()));
+            parsed = JSON.treeToValue(node, SpecialistResponse.class);
+        } catch (RuntimeException e) {
+            return new Reading(null, List.of("the JSON object does not have the expected fields"));
         }
+        String status = normalizeStatus(parsed.status());
         List<String> problems = new ArrayList<>();
-        if (response.status() == null || !Status.ALL.contains(response.status())) {
-            problems.add("'status' must be one of " + Status.ALL + ", was " + quote(response.status()));
+        if (!Status.ALL.contains(status)) {
+            problems.add("'status' must be one of " + Status.ALL + ", was " + quote(parsed.status()));
         }
-        if (response.answer() == null || response.answer().isBlank()) {
-            problems.add("'answer' is required");
+        if (parsed.findings() == null || parsed.findings().isBlank()) {
+            problems.add("'findings' is required");
         }
-        // entities are metadata for the entity register: an entry without type or id is dropped, never a reason to
-        // reject a correct answer (a rejection costs repair calls and can end the specialist's part as an error)
-        List<EntityRef> usable = response.entities().stream()
-                .filter(e -> e != null && !blank(e.type()) && !blank(e.id()))
-                .toList();
-        if (usable.size() < response.entities().size()) {
-            LOG.debug("dropped {} entity entries without type or id", response.entities().size() - usable.size());
-            response = new SpecialistResponse(response.status(), response.answer(), usable, response.evidence(),
-                    response.assumptions(), response.confidence(), response.missingInfo());
+        if (!problems.isEmpty()) {
+            return new Reading(null, List.copyOf(problems));
         }
-        if (response.confidence() != null && !CONFIDENCE.contains(response.confidence())) {
-            problems.add("'confidence' must be high, medium or low, was " + quote(response.confidence()));
+        SpecialistResponse response = new SpecialistResponse(status, parsed.findings().strip(),
+                usableEntities(parsed.entities()), parsed.evidence(), parsed.assumptions(), parsed.gaps());
+        int tokens = estimator.estimateTokenCountInText(toJson(response));
+        if (tokens > maxTokens) {
+            return new Reading(response, List.of("the reply is about " + tokens + " tokens; the limit is "
+                    + maxTokens + ". Keep every fact the brief asks for, but leave out raw data and repetition"));
         }
-        if (problems.isEmpty()) {
-            int tokens = estimator.estimateTokenCountInText(toJson(response));
-            if (tokens > maxTokens) {
-                problems.add("the envelope is about " + tokens + " tokens; the limit is " + maxTokens + ". Condense "
-                        + "'answer' and 'evidence' (keep the entity ids), and leave raw data out");
-            }
-        }
-        return new Validation(problems.isEmpty() ? response : null, List.copyOf(problems));
+        return new Reading(response, List.of());
+    }
+
+    /**
+     * The reply as plain findings, for a reply that stayed unreadable after its repair: the text reaches the
+     * supervisor instead of being lost. It is marked as {@code complete}; the supervisor reads the text itself.
+     */
+    public static SpecialistResponse fromPlainText(String text) {
+        String findings = text == null || text.isBlank() ? "(the specialist gave an empty reply)" : text.strip();
+        return SpecialistResponse.of(Status.COMPLETE, findings);
     }
 
     static String toJson(SpecialistResponse response) {
         return JSON.writeValueAsString(response);
     }
 
-    /** The envelope's fields, for the repair prompt: what a valid reply looks like. */
+    /** What a valid reply looks like, for the repair prompt. */
     static String example() {
         return JSON.writeValueAsString(Map.of(
-                "status", String.join(" | ", SpecialistResponse.Status.ALL),
-                "answer", "...",
+                "status", String.join(" | ", Status.ALL),
+                "findings", "...",
                 "entities", List.of(Map.of("type", "project", "id", "30123", "name", "Apollo")),
                 "evidence", List.of("abc_get_project_health(30123)"),
                 "assumptions", List.of(),
-                "confidence", "high | medium | low",
-                "missingInfo", List.of()));
+                "gaps", List.of()));
     }
 
-    private static Validation invalid(String problem) {
-        return new Validation(null, List.of(problem));
-    }
-
-    private static String stripCodeFence(String text) {
-        if (text.startsWith("```")) {
-            int firstNewline = text.indexOf('\n');
-            int closing = text.lastIndexOf("```");
-            if (firstNewline > 0 && closing > firstNewline) {
-                return text.substring(firstNewline + 1, closing).strip();
-            }
+    /** The last JSON object in the text, or null. Uses LangChain4j's search for a JSON block inside text. */
+    private static JsonNode findJsonObject(String text) {
+        try {
+            return JsonParsingUtils.extractAndParseJson(text, candidate -> {
+                JsonNode node = JSON.readTree(candidate);
+                if (node == null || !node.isObject()) {
+                    throw new IllegalArgumentException("not a JSON object");
+                }
+                return node;
+            }).value();
+        } catch (Exception e) {
+            return null;
         }
-        return text;
+    }
+
+    /** {@code "Needs info"} and {@code "needs-info"} mean {@code needs_info}. */
+    private static String normalizeStatus(String status) {
+        return status == null ? null : status.strip().toLowerCase(Locale.ROOT).replace(' ', '_').replace('-', '_');
+    }
+
+    /** Entity entries are metadata for the entity list: one without id and name says nothing and is dropped. */
+    private static List<EntityRef> usableEntities(List<EntityRef> entities) {
+        return entities.stream().filter(e -> !blank(e.id()) || !blank(e.name())).toList();
     }
 
     private static boolean blank(String s) {
@@ -118,10 +133,5 @@ public final class SpecialistResponses {
 
     private static String quote(String s) {
         return s == null ? "missing" : "'" + s + "'";
-    }
-
-    private static String firstLine(String message) {
-        String line = message == null ? "" : message.lines().findFirst().orElse("");
-        return line.length() > 200 ? line.substring(0, 200) : line;
     }
 }

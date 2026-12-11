@@ -54,21 +54,32 @@ class AgentToolProviderTest {
     }
 
     @Test
-    void exposesOnlyTheSelectedReadTools() {
+    void exposesOnlyTheSelectedReadToolsPlusThePageReader() {
         assertThat(provide(5).tools().keySet()).extracting(ToolSpecification::name)
-                .containsExactly("abc_get_project", "abc_get_project_report");
+                .containsExactly("abc_get_project", "abc_get_project_report", "read_result_page");
     }
 
     @Test
-    void aResultAboveTheCapIsReplacedByAnExplicitMarker() {
-        ToolExecutionResult result = executor(provide(5), "abc_get_project_report")
+    void aResultAboveThePageSizeComesInPagesTheModelCanRead() {
+        ToolProviderResult tools = provide(5);
+        ToolExecutionResult first = executor(tools, "abc_get_project_report")
                 .executeWithContext(call("abc_get_project_report", "{\"projectId\":\"1\"}"), CONTEXT);
 
-        assertThat(result.resultText())
-                .startsWith("{\"truncated\":true,\"tool\":\"abc_get_project_report\"")
-                .contains("exceeds this tool's limit of 200 tokens")
-                .contains("narrower filters")
-                .doesNotContain("line of a very long project report");
+        assertThat(first.resultText())
+                .startsWith("[Page 1 of ")
+                .contains("of the result of abc_get_project_report")
+                .contains("Result id: r1.")
+                .contains("line of a very long project report");
+        int pages = Integer.parseInt(first.resultText().replaceAll("(?s)^\\[Page 1 of (\\d+) .*", "$1"));
+        assertThat(pages).isGreaterThan(1);
+
+        ToolExecutionResult last = executor(tools, "read_result_page")
+                .executeWithContext(call("read_result_page", "{\"resultId\":\"r1\",\"page\":" + pages + "}"), CONTEXT);
+        assertThat(last.resultText()).startsWith("[Page " + pages + " of " + pages + " of result r1 (abc_get_project_report).]");
+
+        ToolExecutionResult unknown = executor(tools, "read_result_page")
+                .executeWithContext(call("read_result_page", "{\"resultId\":\"r9\",\"page\":2}"), CONTEXT);
+        assertThat(unknown.resultText()).contains("\"code\":\"not_found\"");
     }
 
     @Test
@@ -140,7 +151,7 @@ class AgentToolProviderTest {
 
     @Test
     void withoutPoliciesEverySelectedToolIsOffered() {
-        assertThat(offered(requestFor(null))).containsExactly("abc_get_project", "abc_get_project_report");
+        assertThat(offered(requestFor(null))).containsExactly("abc_get_project", "abc_get_project_report", "read_result_page");
     }
 
     @Test
@@ -151,7 +162,7 @@ class AgentToolProviderTest {
             return selected.stream().filter(t -> t.name().equals("abc_get_project")).toList();
         };
 
-        assertThat(offered(requestFor(PAT), onlyProject)).containsExactly("abc_get_project");
+        assertThat(offered(requestFor(PAT), onlyProject)).containsExactly("abc_get_project", "read_result_page");
         assertThat(seen).containsExactly("gamma:pat:2");
     }
 
@@ -167,7 +178,7 @@ class AgentToolProviderTest {
         ToolAccessPolicy dropReport = (agent, selected, caller) ->
                 selected.stream().filter(t -> !t.name().endsWith("_report")).toList();
 
-        assertThat(offered(requestFor(PAT), tryToAdd, dropReport)).containsExactly("abc_get_project");
+        assertThat(offered(requestFor(PAT), tryToAdd, dropReport)).containsExactly("abc_get_project", "read_result_page");
     }
 
     @Test

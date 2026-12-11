@@ -338,9 +338,10 @@ class AgenticSystemTest {
         // the tool ran once, and read the user from the RequestContext in the scope
         assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
         List<ChatRequest> gammaCalls = model("fast").requests();
-        // the model saw only the selected READ tools: not the excluded report, the WRITE tools or other domains
+        // the model saw only the selected READ tools (plus the framework's page reader): not the excluded report,
+        // the WRITE tools or other domains
         assertThat(gammaCalls.get(0).toolSpecifications()).extracting(ToolSpecification::name)
-                .containsExactly("abc_get_project");
+                .containsExactly("abc_get_project", "read_result_page");
         assertThat(toolResults(gammaCalls.get(1))).containsExactly("{\"id\":\"30123\",\"name\":\"Apollo\",\"health\":\"red\"}");
     }
 
@@ -432,7 +433,7 @@ class AgenticSystemTest {
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
 
-        String envelope = "{\"status\":\"complete\",\"answer\":\"[Alpha specialist.] handled: status of A\"}";
+        String envelope = "{\"status\":\"complete\",\"findings\":\"[Alpha specialist.] handled: status of A\"}";
         assertThat(last(userTexts(model("default").requests().get(1)))).contains(envelope);
         assertThat(reply.specialistResults()).singleElement().satisfies(r -> {
             assertThat(r.agent()).isEqualTo("alpha");
@@ -459,7 +460,7 @@ class AgenticSystemTest {
         ChatRequest alphaCall = model("fast").requests().get(0);
         assertThat(alphaCall.responseFormat().type()).isEqualTo(dev.langchain4j.model.chat.request.ResponseFormatType.JSON);
         assertThat(alphaCall.responseFormat().jsonSchema().rootElement().toString())
-                .contains("status", "answer", "entities", "evidence", "assumptions", "confidence", "missingInfo");
+                .contains("status", "findings", "entities", "evidence", "assumptions", "gaps");
         assertThat(last(userTexts(alphaCall))).isEqualTo("status of A");
     }
 
@@ -483,10 +484,10 @@ class AgenticSystemTest {
         assertThat(calls.get(1).messages()).extracting(m -> m.type().toString())
                 .containsExactly("SYSTEM", "USER", "AI", "USER");
         assertThat(last(userTexts(calls.get(1))))
-                .startsWith("Your previous reply cannot be accepted: the reply is not valid JSON")
+                .startsWith("Your previous reply cannot be read: the reply must contain one JSON object")
                 .endsWith("Your previous reply was:\nA is fine.");
         assertThat(reply.specialistResults()).singleElement()
-                .satisfies(r -> assertThat(r.response().answer()).isEqualTo("A is fine."));
+                .satisfies(r -> assertThat(r.response().findings()).isEqualTo("A is fine."));
     }
 
     @Test
@@ -509,26 +510,23 @@ class AgenticSystemTest {
     }
 
     @Test
-    void anEnvelopeThatStaysInvalidBecomesStatusErrorForTheSupervisor() {
-        start(Map.of("agentic.envelope.repair-retries", "1"));
+    void aReplyThatStaysUnreadableReachesTheSupervisorAsPlainFindings() {
+        start(Map.of());
         model("default").plan(
                 """
                 {"agentName": "alpha", "arguments": {"task": "status of A"}}""",
                 """
-                {"agentName": "done", "arguments": {"response": "Sorry, A could not be checked."}}""");
-        model("fast").specialist(AiMessage.from("not json"), AiMessage.from("still not json"));
+                {"agentName": "done", "arguments": {"response": "A is fine."}}""");
+        model("fast").specialist(AiMessage.from("A is fine, I think."), AiMessage.from("A is fine."));
 
         AssistantReply reply = ctx.getBean(AgenticAssistant.class).chat(request("c1"), "how is A?");
 
-        assertThat(model("fast").requests()).hasSize(2); // first reply + one repair
+        assertThat(model("fast").requests()).hasSize(2); // first reply + one repair, then the text is used
         assertThat(last(userTexts(model("default").requests().get(1))))
-                .contains("{\"status\":\"error\",\"answer\":\"The specialist's answer could not be read");
-        assertThat(reply.answer()).isEqualTo("Sorry, A could not be checked.");
+                .contains("{\"status\":\"complete\",\"findings\":\"A is fine.\"}");
+        assertThat(reply.answer()).isEqualTo("A is fine.");
         assertThat(reply.specialistResults()).singleElement()
-                .satisfies(r -> {
-                    assertThat(r.agent()).isEqualTo("alpha");
-                    assertThat(r.response().status()).isEqualTo("error");
-                });
+                .satisfies(r -> assertThat(r.response().findings()).isEqualTo("A is fine."));
     }
 
     @Test
@@ -576,7 +574,7 @@ class AgenticSystemTest {
                 """
                 {"agentName": "done", "arguments": {"response": "Apollo is RED."}}""");
         model("fast").specialist(AiMessage.from("""
-                {"status": "complete", "answer": "Apollo (30123) is RED.",
+                {"status": "complete", "findings": "Apollo (30123) is RED.",
                  "entities": [{"type": "project", "id": "30123", "name": "Apollo"}]}"""));
         assistant.chat(request("c1"), "How is Apollo?");
         model("default").plan("""
@@ -648,7 +646,7 @@ class AgenticSystemTest {
         // the framework's recall tools have no agent in the test definitions
         assertThat(binding.unselectedTools()).containsExactly("abc_delete_project", "abc_get_project_report",
                 "abc_lookup_code", "abc_search_timesheets", "abc_untagged_lookup", "conversation_get_turns",
-                "conversation_search");
+                "conversation_outline", "conversation_search");
         assertThat(binding.emptySelections()).isEmpty();
     }
 
@@ -694,7 +692,7 @@ class AgenticSystemTest {
 
         var catalog = ctx.getBean(ToolCatalog.class);
         assertThat(catalog.tools()).extracting(CatalogTool::name).containsExactlyInAnyOrder(
-                "conversation_search", "conversation_get_turns", "abc_get_project_milestones");
+                "conversation_search", "conversation_get_turns", "conversation_outline", "abc_get_project_milestones");
         assertThat(catalog.tools()).filteredOn(t -> t.name().startsWith("conversation_"))
                 .extracting(CatalogTool::source).containsOnly("agentic-framework");
         assertThat(ctx.getBean(AgenticSystemHolder.class).current().toolBinding().toolsByAgent().get("gamma"))

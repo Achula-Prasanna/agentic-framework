@@ -41,6 +41,8 @@ public final class BudgetCheck {
     static final int DEFAULT_OUTPUT_RESERVE = 500;
     /** Per agent card: name, argument list and LangChain4j's wording around the description. */
     static final int CARD_OVERHEAD = 25;
+    /** Specialist replies the supervisor's memory should hold within one turn. */
+    static final int REPLIES_IN_TURN_MEMORY = 3;
     /** Used if the planner template can't be read from LangChain4j (measured: ~370 tokens in 1.24.1-beta34). */
     static final int PLANNER_PROMPT_FALLBACK = 400;
 
@@ -69,6 +71,13 @@ public final class BudgetCheck {
     public static List<String> check(List<AgentDefinition> definitions, Inputs in) {
         List<String> warnings = new ArrayList<>();
         List<String> problems = new ArrayList<>();
+        int needed = REPLIES_IN_TURN_MEMORY * in.envelope().maxTokens();
+        if (in.plannerMaxTokens() < needed) {
+            warnings.add("agentic.memory.planner-max-tokens " + in.plannerMaxTokens() + " holds fewer than "
+                    + REPLIES_IN_TURN_MEMORY + " specialist replies of up to " + in.envelope().maxTokens()
+                    + " tokens: in a turn with several specialists the first findings can be pushed out before the"
+                    + " answer is written. Use at least " + needed + ".");
+        }
         TreeSet<String> unchecked = new TreeSet<>();
         for (AgentDefinition d : definitions) {
             if (d.model() == null) {
@@ -137,7 +146,12 @@ public final class BudgetCheck {
                     .mapToInt(t -> tokens(in, t.specification().toString()))
                     .sum());
             int maxCalls = d.maxToolCalls() != null ? d.maxToolCalls() : in.toolSettings().maxToolCalls();
-            int largest = selected.isEmpty() ? 0 : in.toolSettings().maxResultTokens();
+            int largest = selected.stream()
+                    .mapToInt(t -> t.metadata().maxResultTokens() != null
+                            ? t.metadata().maxResultTokens()
+                            : in.toolSettings().maxResultTokens())
+                    .max()
+                    .orElse(0);
             parts.put("tool results " + maxCalls + "x" + largest, maxCalls * largest);
         }
         if (!d.skills().isEmpty()) {

@@ -55,7 +55,7 @@ class ToolCatalogTest {
         CatalogTool project = catalog.tools().stream()
                 .filter(t -> t.name().equals("abc_get_project")).findFirst().orElseThrow();
         assertThat(project.source()).isEqualTo("spring-beans");
-        assertThat(project.metadata()).isEqualTo(new ToolMetadata(Set.of("project"), true));
+        assertThat(project.metadata()).isEqualTo(new ToolMetadata(Set.of("project"), true, null));
     }
 
     @Test

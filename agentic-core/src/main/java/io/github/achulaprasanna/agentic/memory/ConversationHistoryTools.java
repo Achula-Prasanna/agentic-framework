@@ -17,16 +17,34 @@ import java.util.stream.Collectors;
 /**
  * Recall (L4): read access to the current conversation's transcript, for the {@code conversation-history} agent the
  * supervisor calls when it needs a detail older than its context. Only the conversation of the current turn is
- * reachable. Search is lexical in Phase 2 (word overlap); Phase 7 moves it to embeddings behind the same tools.
+ * reachable. Three tools: an outline of every turn (to find a topic described in other words), a word search, and
+ * whole turns by number. The search matches words; meaning-based search is planned with RAG, behind the same tools.
  */
 public class ConversationHistoryTools {
 
     static final int MAX_TURNS_PER_CALL = 10;
+    /** Characters of each user message shown in the outline. */
+    static final int OUTLINE_MESSAGE_CHARS = 120;
 
     private final ConversationTranscript transcript;
 
     public ConversationHistoryTools(ConversationTranscript transcript) {
         this.transcript = transcript;
+    }
+
+    @Tool(name = "conversation_outline", value = """
+            Lists every turn of this conversation so far, one line each: the turn number and the start of what the \
+            user wrote. Use it to find the turns about a topic, then read them with conversation_get_turns.""",
+            metadata = """
+            {"domainHint": "conversation", "readOnlyHint": true}""")
+    public String outline(AgenticScope scope) {
+        List<Turn> turns = transcript.turns(conversationId(scope));
+        if (turns.isEmpty()) {
+            return "This conversation has no earlier turns.";
+        }
+        return turns.stream()
+                .map(t -> "Turn " + t.number() + ": " + shorten(t.userMessage()))
+                .collect(Collectors.joining("\n"));
     }
 
     @Tool(name = "conversation_search", value = """
@@ -85,6 +103,11 @@ public class ConversationHistoryTools {
             throw new ToolFailure("not_found", "this conversation has " + turns.size() + " turns");
         }
         return TurnFormat.format(range);
+    }
+
+    private static String shorten(String message) {
+        String oneLine = message == null ? "" : message.strip().replaceAll("\\s+", " ");
+        return oneLine.length() <= OUTLINE_MESSAGE_CHARS ? oneLine : oneLine.substring(0, OUTLINE_MESSAGE_CHARS) + "...";
     }
 
     private static String conversationId(AgenticScope scope) {

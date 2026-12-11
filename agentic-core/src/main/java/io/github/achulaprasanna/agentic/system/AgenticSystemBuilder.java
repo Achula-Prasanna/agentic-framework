@@ -167,8 +167,8 @@ public class AgenticSystemBuilder {
                 // supervisor itself writes the final user-facing answer (LAST would return the last sub-agent's).
                 .responseStrategy(SupervisorResponseStrategy.SUMMARY)
                 .maxAgentsInvocations(limits.maxIterations())
-                // a specialist whose envelope stayed invalid after its repairs answers status=error, so the
-                // supervisor can tell the user instead of the whole turn failing
+                // a specialist still sent back after all its retries (it never looked its data up) answers
+                // status=error, so the supervisor can tell the user instead of the whole turn failing
                 .errorHandler(context -> recoverFromInvalidEnvelope(context, recorder))
                 .subAgents(subAgents)
                 .listener(recorder);
@@ -198,10 +198,10 @@ public class AgenticSystemBuilder {
     static ErrorRecoveryResult recoverFromInvalidEnvelope(ErrorContext context, InvocationRecorder recorder) {
         for (Throwable t = context.exception(); t != null; t = t.getCause()) {
             if (t instanceof OutputGuardrailException e) {
-                LOG.warn("Agent '{}' gave no valid {} after its repairs: {}", context.agentName(),
-                        SpecialistResponse.VERSION, e.getMessage());
+                LOG.warn("Agent '{}' gave no usable findings after its retries: {}", context.agentName(),
+                        e.getMessage());
                 SpecialistResponse error = SpecialistResponse.error(
-                        "The specialist's answer could not be read, so this part of the request has no answer.");
+                        "The specialist gave no findings based on its data, so this part of the request has no answer.");
                 Object memoryId = context.agenticScope() == null ? null : context.agenticScope().memoryId();
                 recorder.recordResult(memoryId, context.agentName(), error);
                 return ErrorRecoveryResult.result(error);

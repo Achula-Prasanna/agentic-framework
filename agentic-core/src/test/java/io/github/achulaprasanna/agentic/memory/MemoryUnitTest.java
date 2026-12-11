@@ -27,7 +27,7 @@ class MemoryUnitTest {
 
     static Turn turn(int n, String user, String answer, EntityRef... entities) {
         List<SpecialistResult> results = entities.length == 0 ? List.of() : List.of(new SpecialistResult("x",
-                new SpecialistResponse("complete", answer, List.of(entities), null, null, null, null)));
+                new SpecialistResponse("complete", answer, List.of(entities), null, null, null)));
         return new Turn(n, Instant.parse("2026-12-10T09:00:00Z").plusSeconds(n), user, answer, List.of("x"), results);
     }
 
@@ -87,7 +87,7 @@ class MemoryUnitTest {
 
         String prompt = ((UserMessage) requests.get(0).messages().get(0)).singleText();
         assertThat(prompt).startsWith("SUM (none yet) | Turn 1").contains("User: How is Apollo?")
-                .contains("Entities: project 30123 (Apollo)").endsWith("| max 400").doesNotContain("Turn 2");
+                .contains("Entities: project 30123 \"Apollo\"").endsWith("| max 400").doesNotContain("Turn 2");
         assertThat(t.summary("c1")).contains(new ConversationSummary("Apollo (30123) is RED (turn 1).", 1));
         assertThat(summarizer.due(t.turns("c1"), t.summary("c1"))).isEmpty();
     }
@@ -112,5 +112,24 @@ class MemoryUnitTest {
                 .hasMessage("this conversation has 3 turns");
         assertThatThrownBy(() -> tools.getTurns(1, 20, scope)).hasMessageContaining("at most 10 turns");
         assertThatThrownBy(() -> tools.search("a", null, scope)).hasMessageContaining("at least one word");
+    }
+
+    @Test
+    void theOutlineListsEveryTurnOfTheCurrentConversationOnOneLine() {
+        ConversationTranscript t = transcript("c1",
+                turn(1, "How is Apollo?", "Apollo is RED."),
+                turn(2, "Tell me about the vendor delay\nand what it means for go-live. " + "x".repeat(200), "..."));
+        t.append("other", turn(1, "secret Apollo plans", "x"));
+        AgenticScope scope = DefaultAgenticScope.ephemeralAgenticScope();
+        scope.writeState(RequestContext.SCOPE_KEY, TestUsers.request("c1"));
+
+        String outline = new ConversationHistoryTools(t).outline(scope);
+
+        assertThat(outline.lines()).hasSize(2);
+        assertThat(outline).startsWith("Turn 1: How is Apollo?\nTurn 2: Tell me about the vendor delay and what")
+                .endsWith("...").doesNotContain("secret");
+        AgenticScope empty = DefaultAgenticScope.ephemeralAgenticScope();
+        empty.writeState(RequestContext.SCOPE_KEY, TestUsers.request("new"));
+        assertThat(new ConversationHistoryTools(t).outline(empty)).isEqualTo("This conversation has no earlier turns.");
     }
 }

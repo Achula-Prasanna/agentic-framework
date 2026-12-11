@@ -36,7 +36,7 @@ class BudgetCheckTest {
         beans.addBean("tools", new TestTools());
         return new BudgetCheck.Inputs(registry, new ToolCatalog(List.of(new BeanToolSource(beans))),
                 new ToolSettings(2000, 5), SkillLibrary.load("classpath:/test-skills/", BudgetCheckTest.class
-                        .getClassLoader()), new EnvelopeSettings(800, 2), 3000, 2000, "Today is {{today}}.", TOKENS);
+                        .getClassLoader()), new EnvelopeSettings(800, 2), 3000, 2400, "Today is {{today}}.", TOKENS);
     }
 
     private static final AgentDefinition SUPERVISOR =
@@ -69,7 +69,7 @@ class BudgetCheckTest {
         assertThat(BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(6000, null, null)))
                 .singleElement().asString()
                 .contains("sup.md: may need up to ~")
-                .contains("context 3000 + planner memory 2000 + last envelope 800")
+                .contains("context 3000 + planner memory 2400 + last envelope 800")
                 .contains("Lower agentic.context.max-tokens");
     }
 
@@ -78,5 +78,16 @@ class BudgetCheckTest {
         assertThatThrownBy(() -> BudgetCheck.check(List.of(SPECIALIST), inputs(null, 100_000, 500)))
                 .hasMessageContaining("gamma.md: model profile 'fast' has maxOutputTokens 500, below"
                         + " agentic.envelope.max-tokens 800");
+    }
+
+    @Test
+    void aTurnMemoryThatCannotHoldThreeRepliesIsAWarning() {
+        var in = inputs(null, null, null);
+        var small = new BudgetCheck.Inputs(in.models(), in.tools(), in.toolSettings(), in.skills(), in.envelope(),
+                in.contextMaxTokens(), 2000, in.specialistContextTemplate(), in.estimator());
+
+        assertThat(BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), small)).singleElement().asString()
+                .startsWith("agentic.memory.planner-max-tokens 2000 holds fewer than 3 specialist replies of up to 800")
+                .endsWith("Use at least 2400.");
     }
 }

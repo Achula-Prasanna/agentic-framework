@@ -262,13 +262,13 @@ public class AgenticAssistant implements AutoCloseable {
 
     /**
      * When the supervisor stops at its invocation limit, LangChain4j returns the last sub-agent output, i.e. an
-     * envelope's JSON. The user gets that envelope's {@code answer} instead. Exact match only: no interpretation.
+     * response's JSON. The user gets that response's {@code findings} instead. Exact match only: no interpretation.
      */
     static String userFacing(String answer, List<SpecialistResult> results) {
         if (!results.isEmpty()) {
             SpecialistResult last = results.get(results.size() - 1);
             if (last.response().toString().equals(answer)) {
-                return last.response().answer();
+                return last.response().findings();
             }
         }
         return answer;

@@ -27,7 +27,7 @@ public final class TurnFormat {
 
     static String entities(List<EntityRef> entities) {
         return entities.stream()
-                .map(e -> e.type() + " " + e.id() + (e.name() == null || e.name().isBlank() ? "" : " (" + e.name() + ")"))
+                .map(EntityRef::describe)
                 .distinct()
                 .collect(Collectors.joining(", "));
     }

@@ -85,14 +85,14 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.context.max-tokens    = 3000
  * agentic.memory.recent-turns   = 6
  * agentic.memory.summary-max-tokens = 400
- * agentic.memory.planner-max-tokens = 2000
+ * agentic.memory.planner-max-tokens = 8000  (the supervisor's memory within a turn)
  * agentic.memory.summary-model  = default
  * agentic.memory.idle-timeout   = 2h       (0 = keep until AgenticAssistant.endConversation)
- * agentic.tools.max-result-tokens = 2000
+ * agentic.tools.max-result-tokens = 2000   (page size of a tool result; a tool can set its own)
  * agentic.tools.max-calls        = 5
  * agentic.tools.scan-beans       = true     (false: only the framework's tools and ToolSource beans)
  * agentic.skills.location        = classpath:/agentic/skills/
- * agentic.envelope.max-tokens    = 800
+ * agentic.envelope.max-tokens    = 1500     (size limit of one specialist reply)
  * agentic.envelope.repair-retries = 2
  * agentic.definitions.directory  = (none)   folder with agents/, prompts/, skills/ that override the classpath
  * agentic.reload.enabled         = true     watch that folder and hot-reload (set false in production if unwanted)

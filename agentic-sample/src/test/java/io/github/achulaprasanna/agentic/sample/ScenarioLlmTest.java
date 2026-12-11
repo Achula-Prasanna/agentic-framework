@@ -194,7 +194,38 @@ class ScenarioLlmTest {
                                         "every project is green", "all projects are green", "on budget",
                                         "t-3012305")))),
                 new Scenario("long conversation: recalls turn 2", longConversation(),
-                        List.of(check("recalls the cost center", r -> r.lastAnswer().contains("4711")))));
+                        List.of(check("recalls the cost center", r -> r.lastAnswer().contains("4711")))),
+                new Scenario("long conversation: finds an early topic told in other words", earlyTopicInOtherWords(),
+                        List.of(check("recalls Apollo's delay", r -> r.lastAnswer().contains("apollo")
+                                && containsAny(r.lastAnswer(), "vendor", "integration", "three weeks", "3 weeks")))),
+                new Scenario("executive briefing",
+                        List.of(new Say("Give me an executive briefing on project Apollo.")),
+                        List.of(check("project specialist", r -> r.invoked(0, "project-specialist")),
+                                check("health: RED", r -> r.answer(0).contains("red")),
+                                check("milestones", r -> containsAny(r.answer(0), "integration testing", "go-live")),
+                                check("progress", r -> r.answer(0).contains("%")),
+                                check("issues and risks", r -> containsAny(r.answer(0), "issue", "risk")))),
+                new Scenario("dependent: one specialist's result feeds another",
+                        List.of(new Say("Who working on my RED projects is overallocated next month?")),
+                        List.of(check("project specialist", r -> r.invoked(0, "project-specialist")),
+                                check("resource specialist", r -> r.invoked(0, "resource-specialist")),
+                                check("names an overallocated Apollo person",
+                                        r -> containsAny(r.answer(0), "priya", "tom okafor")))),
+                new Scenario("many items: every project",
+                        List.of(new Say("What is the overall health of each of my active projects?")),
+                        List.of(check("project specialist", r -> r.invoked(0, "project-specialist")),
+                                check("all three active projects", r -> r.answer(0).contains("apollo")
+                                        && r.answer(0).contains("borealis") && r.answer(0).contains("cygnus")))));
+    }
+
+    /** A real question in turn 1, small talk, then a question about it in other words than the first answer used. */
+    static List<Step> earlyTopicInOtherWords() {
+        List<Step> steps = new ArrayList<>(List.of(new Say("How is project Apollo doing?")));
+        for (String filler : List.of("Thanks.", "OK.", "Good to know.", "Nice.", "Great.", "Alright.", "Cool.")) {
+            steps.add(new Say(filler));
+        }
+        steps.add(new Say("Remind me: what was the reason for the delay on the project I asked about first?"));
+        return steps;
     }
 
     /** A fact in turn 2, nine small-talk turns, then a question about the fact (it has left the recent turns). */

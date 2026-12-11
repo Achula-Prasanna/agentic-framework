@@ -61,7 +61,7 @@ public class ScriptedChatModel implements ChatModel {
     }
 
     static String envelopeJson(String status, String answer) {
-        return JSON.writeValueAsString(Map.of("status", status, "answer", answer));
+        return JSON.writeValueAsString(Map.of("status", status, "findings", answer));
     }
 
     public synchronized ScriptedChatModel plan(String... jsonInvocations) {

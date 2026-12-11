@@ -112,8 +112,7 @@ public final class BuiltInContextContributors {
     }
 
     static String entity(EntityRegister.Entry e) {
-        return e.type() + " " + e.id() + (e.name() == null ? "" : " \"" + e.name() + "\"") + " (last mentioned in turn "
-                + e.lastTurn() + ")";
+        return e.describe() + " (last mentioned in turn " + e.lastTurn() + ")";
     }
 
     private static ContextContributor named(String name, java.util.function.Function<ConversationContext, String> f) {

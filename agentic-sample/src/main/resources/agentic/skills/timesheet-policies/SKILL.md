@@ -12,4 +12,4 @@ description: Time sheet rules for answering questions about submission, approval
   - **REJECTED**: returned by the approver; it must be corrected and submitted again. Quote the rejection
     reason if there is one (it is in the time sheet details).
 - No time sheet for a week means it was never started: it is missing.
-- When a time sheet is not submitted, tell the user plainly and name the week; don't speculate about why.
+- When a time sheet is not submitted, say so plainly in your findings and name the week; don't speculate about why.

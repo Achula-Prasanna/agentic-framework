@@ -249,7 +249,7 @@ class LoopInvariantsTest {
 
         assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
         assertThat(reply.specialistResults()).singleElement()
-                .satisfies(r -> assertThat(r.response().answer()).isEqualTo("Project 30123 (Apollo) is red."));
+                .satisfies(r -> assertThat(r.response().findings()).isEqualTo("Project 30123 (Apollo) is red."));
         List<ChatRequest> gamma = model("fast").requests();
         assertThat(((UserMessage) gamma.get(1).messages().get(gamma.get(1).messages().size() - 1)).singleText())
                 .contains("you have not called any of your tools");
@@ -324,7 +324,7 @@ class LoopInvariantsTest {
         model("default").plan(GAMMA, done("Apollo is red."));
         model("fast").specialist(
                 AiMessage.from("""
-                        {"status": "needs_info", "answer": "Which Apollo: 30123 or 30199 (Apollo 2.0)?",
+                        {"status": "needs_info", "findings": "Which Apollo: 30123 or 30199 (Apollo 2.0)?",
                          "entities": [{"type": "project", "id": "30199", "name": "Apollo 2.0"}]}"""),
                 ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
                 ScriptedChatModel.envelope("complete", "Project 30123 (Apollo) is red."));
@@ -334,6 +334,39 @@ class LoopInvariantsTest {
         assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
         assertThat(reply.specialistResults()).singleElement()
                 .satisfies(r -> assertThat(r.response().status()).isEqualTo("complete"));
+    }
+
+    @Test
+    void textAroundTheJsonFromAProxyNeedsNoRepair() {
+        start(Map.of());
+        model("default").plan(GAMMA, done("Apollo is red."));
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"),
+                AiMessage.from("[proxy:7f3a] {\"status\": \"complete\", \"findings\": \"Apollo (30123): RED\"}"
+                        + "\n-- generated content, id 7f3a --"));
+
+        AssistantReply reply = assistant.chat(request("c1"), "How is project 30123?");
+
+        assertThat(model("fast").requests()).hasSize(2); // the tool round trip, no repair
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().findings()).isEqualTo("Apollo (30123): RED"));
+    }
+
+    @Test
+    void plainTextThatNeverLookedAnythingUpIsStillSentBackToUseItsTools() {
+        start(Map.of());
+        model("default").plan(GAMMA, done("Apollo is red."));
+        model("fast").specialist(
+                AiMessage.from("Apollo is GREEN."), // no JSON, no tool call
+                AiMessage.from("Apollo is GREEN."), // still no JSON after the repair: read as plain findings...
+                ScriptedChatModel.toolCall("abc_get_project", "{\"projectId\": \"30123\"}"), // ...but ungrounded
+                ScriptedChatModel.envelope("complete", "Project 30123 (Apollo) is red."));
+
+        AssistantReply reply = assistant.chat(request("c1"), "How is project 30123?");
+
+        assertThat(ctx.getBean(TestTools.class).calls).containsExactly("abc_get_project:30123:pat");
+        assertThat(reply.specialistResults()).singleElement()
+                .satisfies(r -> assertThat(r.response().findings()).isEqualTo("Project 30123 (Apollo) is red."));
     }
 }
 

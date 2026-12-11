@@ -15,7 +15,7 @@ import java.time.Duration;
 public record MemorySettings(int recentTurns, int summaryMaxTokens, int plannerMaxTokens, Duration idleTimeout) {
 
     public static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofHours(2);
-    public static final MemorySettings DEFAULTS = new MemorySettings(6, 400, 2000, DEFAULT_IDLE_TIMEOUT);
+    public static final MemorySettings DEFAULTS = new MemorySettings(6, 400, 8000, DEFAULT_IDLE_TIMEOUT);
 
 
     public MemorySettings {

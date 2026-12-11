@@ -49,7 +49,7 @@ public class ReflexModelProvider implements ModelProvider {
             return "summary";
         }
         if (!system.contains(ScriptedChatModel.PLANNER_MARKER)) {
-            return JSON.writeValueAsString(Map.of("status", "complete", "answer", "ok"));
+            return JSON.writeValueAsString(Map.of("status", "complete", "findings", "ok"));
         }
         Matcher m = PLANNER_INPUT.matcher(user);
         boolean found = m.find();

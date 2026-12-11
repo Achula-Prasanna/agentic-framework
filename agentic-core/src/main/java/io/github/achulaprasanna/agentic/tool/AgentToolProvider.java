@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The LangChain4j {@link ToolProvider} of one specialist. LangChain4j asks it for tools at the start of every agent
@@ -46,16 +45,31 @@ public class AgentToolProvider implements ToolProvider {
 
     @Override
     public ToolProviderResult provideTools(ToolProviderRequest request) {
-        AtomicInteger calls = new AtomicInteger();
+        // one budget and one page store per agent call, shared by all its tools
+        ToolCallBudget budget = new ToolCallBudget(maxToolCalls);
+        ResultPages pages = new ResultPages();
         ToolProviderResult.Builder result = ToolProviderResult.builder();
+        boolean readsData = false;
         for (CatalogTool tool : permitted(runtime.catalog().select(domains), request)) {
-            // a tool that changes data is only ever proposed here; it runs after the user confirms
-            result.add(tool.specification(), tool.changesData()
-                    ? new ProposingToolExecutor(agentId, tool, runtime.proposals(), calls, maxToolCalls)
-                    : new GuardedToolExecutor(tool, runtime.settings().maxResultTokens(), calls, maxToolCalls,
-                            runtime.estimator()));
+            if (tool.changesData()) {
+                // only ever proposed here; it runs after the user confirms
+                result.add(tool.specification(), new ProposingToolExecutor(agentId, tool, runtime.proposals(), budget));
+            } else {
+                result.add(tool.specification(),
+                        new GuardedToolExecutor(tool, pageTokens(tool), budget, pages, runtime.estimator()));
+                readsData = true;
+            }
+        }
+        if (readsData) {
+            result.add(ResultPages.specification(), pages.executor(budget));
         }
         return result.build();
+    }
+
+    /** The tool's own page size from its metadata, or the default ({@code agentic.tools.max-result-tokens}). */
+    int pageTokens(CatalogTool tool) {
+        Integer own = tool.metadata().maxResultTokens();
+        return own != null ? own : runtime.settings().maxResultTokens();
     }
 
     /** The agent's tools narrowed by every policy for this call's caller; fails closed (no tools) on any doubt. */

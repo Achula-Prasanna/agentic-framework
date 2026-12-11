@@ -1,6 +1,6 @@
 ---
 name: project-health-rules
-description: How to read and explain ABC project health indicators (overall, schedule, cost, issues), open issues and risks, and the health date. Use when a question is about whether a project is healthy, at risk, late or over budget.
+description: How to read and report ABC project health indicators (overall, schedule, cost, issues), open issues and risks, and the health date. Use when a question is about whether a project is healthy, at risk, late or over budget.
 ---
 # Reading project health
 
