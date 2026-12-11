@@ -124,6 +124,14 @@ class AbcActionsTest {
         return decision.get().result().get(10, TimeUnit.SECONDS);
     }
 
+    private void awaitFree() {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (assistant.activeTurn("c1").isPresent()) {
+            assertThat(System.nanoTime()).as("conversation still busy").isLessThan(until);
+            Thread.onSpinWait();
+        }
+    }
+
     private List<ActionStatus> trail(String actionId) {
         return ctx.getBean(ActionService.class).trail(actionId).stream().map(AuditEvent::type).toList();
     }
@@ -305,4 +313,86 @@ class AbcActionsTest {
     private static <T> T last(List<T> list) {
         return list.get(list.size() - 1);
     }
+
+    // ---- hardening: the confirmation flow under failures ----
+
+    @Test
+    void theModelFailingAfterTheWriteStillLeavesTheOutcomeOnRecord() throws Exception {
+        start(Map.of());
+        int before = lines("50002");
+        PendingAction action = propose(DEMO).proposedActions().get(0);
+        model("default").plan(ScriptedChatModel.failure("http"));
+
+        assertThatThrownBy(() -> assistant.confirmAction(DEMO, action.id(), null).result().get(10, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(io.github.achulaprasanna.agentic.execution.TurnFailedException.class);
+
+        // written once, and the outcome is on record for the UI and for the supervisor's next turn
+        assertThat(lines("50002")).isEqualTo(before + 1);
+        assertThat(assistant.actions("c1").get(0).status()).isEqualTo(ActionStatus.EXECUTED);
+        model("default").plan("""
+                {"agentName": "done", "arguments": {"response": "Yes, the 6 hours were added."}}""");
+        assistant.chat(DEMO, "Did it go through?");
+        assertThat(systemText(last(model("default").requests()))).contains("action " + action.id(), "done");
+    }
+
+    @Test
+    void aFailureWhileCheckingTheDataNeverLeavesTheActionExecuting() throws Exception {
+        start(Map.of());
+        PendingAction action = propose(DEMO).proposedActions().get(0);
+        gateway().forgetTimesheet("50002"); // the stale check's own read now fails
+
+        decided("That didn't work.", () -> assistant.confirmAction(DEMO, action.id(), null));
+
+        PendingAction failed = assistant.actions("c1").get(0);
+        assertThat(failed.status()).isEqualTo(ActionStatus.FAILED);
+        assertThat(failed.outcome()).contains("No time sheet with id '50002'");
+        assertThat(trail(action.id())).endsWith(ActionStatus.EXECUTING, ActionStatus.FAILED);
+    }
+
+    @Test
+    void aConfirmationIsNeverLeftHangingWhateverHappensToItsTurn() throws Exception {
+        start(Map.of());
+        for (int i = 0; i < 30; i++) {
+            PendingAction action = propose(DEMO).proposedActions().get(0);
+            model("default").plan("""
+                    {"agentName": "done", "arguments": {"response": "ok"}}""");
+            var turn = assistant.confirmAction(DEMO, action.id(), null);
+            turn.cancel(); // races the write: before it, during it, or after it
+            try {
+                turn.result().get(10, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException expected) {
+                // cancelled
+            }
+            // the turn's result is complete: the action is final or open again, never in between
+            PendingAction after = ctx.getBean(ActionService.class).find(action.id()).orElseThrow();
+            assertThat(after.status()).as("round %d", i)
+                    .isIn(ActionStatus.PROPOSED, ActionStatus.EXECUTED);
+            awaitFree();
+            if (after.status() == ActionStatus.PROPOSED) {
+                decided("ok", () -> assistant.cancelAction(DEMO, action.id(), null));
+                awaitFree();
+            }
+        }
+    }
+
+    @Test
+    void aProposalFromATurnThatDidNotCompleteIsWithdrawnAndCannotBeConfirmed() {
+        start(Map.of());
+        model("default").plan("""
+                {"agentName": "timesheet-agent", "arguments": {"task": "add 6 h"}}""",
+                ScriptedChatModel.failure("http")); // the supervisor fails after the proposal
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_add_timesheet_line", ADD_6H),
+                ScriptedChatModel.envelope("needs_confirmation", "Proposed: add 6 h."));
+
+        assertThatThrownBy(() -> assistant.chat(DEMO, "Log 6 hours"))
+                .isInstanceOf(io.github.achulaprasanna.agentic.execution.TurnFailedException.class);
+
+        PendingAction unseen = assistant.actions("c1").get(0);
+        assertThat(unseen.status()).isEqualTo(ActionStatus.WITHDRAWN);
+        assertThatThrownBy(() -> assistant.confirmAction(DEMO, unseen.id(), null))
+                .isInstanceOfSatisfying(ActionNotOpenException.class,
+                        e -> assertThat(e.reason()).isEqualTo(ActionNotOpenException.Reason.ALREADY_DECIDED));
+    }
 }
+

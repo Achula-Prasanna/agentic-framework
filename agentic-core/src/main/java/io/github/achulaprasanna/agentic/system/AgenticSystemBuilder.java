@@ -92,6 +92,39 @@ public class AgenticSystemBuilder {
         this.specialistContext = specialistContext;
     }
 
+    private String planRepairPrompt = defaultPlanRepairPrompt();
+
+    /** The {@code plan-repair} prompt (framework default unless a prompt file overrides it). */
+    public AgenticSystemBuilder planRepairPrompt(String template) {
+        this.planRepairPrompt = template;
+        return this;
+    }
+
+    static String defaultPlanRepairPrompt() {
+        String path = "META-INF/agentic/prompts/" + AgenticSystemFactory.PLAN_REPAIR_PROMPT + ".md";
+        try (var in = AgenticSystemBuilder.class.getClassLoader().getResourceAsStream(path)) {
+            if (in == null) {
+                throw new IllegalStateException("framework prompt not found: classpath:/" + path);
+            }
+            return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * The names the supervisor's planner accepts: LangChain4j shows each sub-agent as {@code <name>$<index>} and looks
+     * it up by that id or by its name ({@code SupervisorPlanner.findAgentByName}).
+     */
+    static Set<String> plannerNames(List<AgentDefinition> subDefs) {
+        Set<String> names = new java.util.HashSet<>();
+        for (int i = 0; i < subDefs.size(); i++) {
+            names.add(subDefs.get(i).id());
+            names.add(subDefs.get(i).id() + "$" + i);
+        }
+        return names;
+    }
+
     /** @param definitions already validated by {@code DefinitionValidator} */
     public AgenticSystem build(List<AgentDefinition> definitions) {
         AgentDefinition supervisorDef = definitions.stream()
@@ -117,7 +150,9 @@ public class AgenticSystemBuilder {
         SupervisorAgentService<ConversationalSupervisor> builder = AgenticServices
                 .supervisorBuilder(ConversationalSupervisor.class)
                 .name(supervisorDef.id())
-                .chatModel(models.chatModel(supervisorDef.model()))
+                // plans are checked for shape and sent back once if invalid (LangChain4j has no hook for this)
+                .chatModel(new PlanCheckingChatModel(models.chatModel(supervisorDef.model()), plannerNames(subDefs),
+                        planRepairPrompt, limits.planRepairs()))
                 // planning scratch only (conversation continuity comes from the supervisor context): a small token
                 // window, system message kept first because the planner's system prompt changes every turn
                 .chatMemoryProvider(memoryId -> TokenWindowChatMemory.builder()

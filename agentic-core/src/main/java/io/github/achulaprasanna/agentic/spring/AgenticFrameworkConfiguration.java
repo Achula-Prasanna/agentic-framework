@@ -76,6 +76,7 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.models.location      = classpath:/models.yaml
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s     (per turn; a longer turn is cancelled)
+ * agentic.limits.plan-repairs   = 1        (an invalid supervisor plan is sent back this often, then the turn fails)
  * agentic.execution.max-concurrent-turns          = 32
  * agentic.execution.max-concurrent-turns-per-user = 3
  * agentic.execution.max-concurrent-summaries      = 2
@@ -87,6 +88,7 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.memory.planner-max-tokens = 2000
  * agentic.memory.summary-model  = default
  * agentic.memory.idle-timeout   = 2h       (0 = keep until AgenticAssistant.endConversation)
+ * agentic.memory.summary-wait   = 10s      (how long a turn waits for the previous turn's summary)
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.tools.scan-beans       = true     (false: only the framework's tools and ToolSource beans)
@@ -119,7 +121,8 @@ public class AgenticFrameworkConfiguration {
         AgenticLimits d = AgenticLimits.DEFAULTS;
         return new AgenticLimits(
                 env.getProperty("agentic.limits.max-iterations", Integer.class, d.maxIterations()),
-                parseDuration(env.getProperty("agentic.limits.timeout"), d.timeout()));
+                parseDuration(env.getProperty("agentic.limits.timeout"), d.timeout()),
+                env.getProperty("agentic.limits.plan-repairs", Integer.class, d.planRepairs()));
     }
 
     @Bean
@@ -136,7 +139,11 @@ public class AgenticFrameworkConfiguration {
                 env.containsProperty("agentic.memory.idle-timeout")
                         ? ModelProfiles.duration(env.getProperty("agentic.memory.idle-timeout"),
                                 "agentic.memory.idle-timeout")
-                        : d.idleTimeout());
+                        : d.idleTimeout(),
+                env.containsProperty("agentic.memory.summary-wait")
+                        ? ModelProfiles.duration(env.getProperty("agentic.memory.summary-wait"),
+                                "agentic.memory.summary-wait")
+                        : d.summaryWait());
     }
 
     /**
@@ -420,7 +427,7 @@ public class AgenticFrameworkConfiguration {
             ListableBeanFactory beanFactory) {
         return new AgenticAssistant(agenticSystemHolder, agenticLimits, agenticConversationTranscript,
                 agenticContextBudget, agenticConversationSummarizer, agenticRuntime.clock(),
-                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory), agenticExecutionSettings,
+                agenticMemorySettings, taskDecorator(beanFactory), agenticExecutionSettings,
                 agenticActionService);
     }
 

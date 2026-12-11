@@ -26,6 +26,8 @@ import org.slf4j.LoggerFactory;
 public final class ObservedChatModel implements ChatModel {
 
     static final Logger USAGE = LoggerFactory.getLogger("io.github.achulaprasanna.agentic.usage");
+    /** At DEBUG: every model call in full (messages, offered tools, response format, reply). For diagnosis only. */
+    static final Logger TRACE = LoggerFactory.getLogger("io.github.achulaprasanna.agentic.trace");
 
     private final ChatModel delegate;
     private final List<ChatModelListener> listeners;
@@ -82,6 +84,18 @@ public final class ObservedChatModel implements ChatModel {
 
         @Override
         public void onResponse(ChatModelResponseContext context) {
+            if (TRACE.isDebugEnabled()) {
+                var request = context.chatRequest();
+                StringBuilder sb = new StringBuilder();
+                sb.append("profile=").append(profile).append(" agent=").append(CurrentAgent.name())
+                        .append("\n  tools=").append(request.toolSpecifications() == null ? "[]"
+                                : request.toolSpecifications().stream().map(t -> t.name()).toList())
+                        .append(" responseFormat=").append(request.responseFormat() == null ? "none"
+                                : request.responseFormat().type());
+                request.messages().forEach(m -> sb.append("\n  > ").append(m));
+                sb.append("\n  < ").append(context.chatResponse().aiMessage());
+                TRACE.debug(sb.toString());
+            }
             if (!USAGE.isInfoEnabled()) {
                 return;
             }

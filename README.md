@@ -30,6 +30,15 @@ mvn verify            # compile, unit tests (scripted ChatModel, no LLM), enforc
 mvn verify -Pllm      # ONLY the @Tag("llm") tests (routing + Phase 2 acceptance), against the model in models.yaml
 ```
 
+Real-model scenarios (hardening; slow: each scenario runs several times on fresh mock data):
+
+```bash
+LMSTUDIO_MODEL=qwen3-8b mvn verify -Pllm -pl agentic-sample -am -Dtest=ScenarioLlmTest -Dsurefire.failIfNoSpecifiedTests=false -Dscenario.runs=3
+```
+
+The report goes to `agentic-sample/target/hardening/scenario-results.md`; findings are kept in
+`docs/hardening-results.md`.
+
 ## Run the demo (LM Studio)
 
 ```bash
@@ -89,6 +98,11 @@ In a host application:
   (`agentic.execution.*`). Over a limit, `submit`/`chat` throw `TurnRejectedException` at once with the reason
   (`CONVERSATION_BUSY`, `SERVER_BUSY`, `USER_BUSY`); nothing is queued. A cancelled or timed-out turn ends with
   `TurnCancelledException` and leaves nothing in the conversation. `assistant.turnStats()` gives the counters.
+- **Failures**: a turn that fails ends with `TurnFailedException` and leaves nothing in the conversation, which stays
+  usable. Its `reason()` tells the host how to word it: `MODEL_UNAVAILABLE` (the model or AI proxy failed, timed
+  out or rate-limited), `MODEL_REFUSED` (a content filter), `INVALID_MODEL_OUTPUT` (the supervisor's plan stayed
+  invalid after `agentic.limits.plan-repairs` repairs), `INTERNAL` (a bug; logged with the stack trace). Retries and
+  rate limits are the AI proxy's job, not the framework's.
 - **Thread context**: the framework runs chats on its own threads. To carry request-bound state (security
   context, MDC, tenant) to agents and tools, register a Spring `TaskDecorator` bean named `agenticTaskDecorator`.
 - **Ending conversations**: call `assistant.endConversation(conversationId)` when you know it is over (e.g. on
@@ -129,6 +143,10 @@ it exists:
 | `agentic.tools.scan-beans` | `true` (`false`: tools only from `ToolSource` beans, plus the framework's own) |
 | `agentic.envelope.max-tokens` | `800` |
 | `agentic.envelope.repair-retries` | `2` |
+
+**No token streaming.** The answer arrives in one piece at the end of the turn: the LangChain4j 1.24.1-beta34
+supervisor writes its answer inside a JSON plan from a non-streaming call (ARCHITECTURE §14.1). Use the
+`TurnListener` progress events (agent started, tool running, action proposed) to show activity meanwhile.
 
 ## Conversation memory and the supervisor context
 

@@ -172,6 +172,19 @@ public class ActionService implements WriteProposals {
         });
     }
 
+    /**
+     * The turn that proposed this action did not complete (failed, cancelled, timed out), so the user never saw the
+     * proposal: it can't be confirmed any more. No effect unless it is still {@code PROPOSED}.
+     */
+    public void withdraw(String actionId, String reason) {
+        store.find(actionId).ifPresent(action -> {
+            PendingAction withdrawn = action.with(ActionStatus.WITHDRAWN, clock.instant(), reason);
+            if (store.transition(actionId, ActionStatus.PROPOSED, withdrawn)) {
+                audit.append(AuditEvent.of(clock.instant(), withdrawn, reason));
+            }
+        });
+    }
+
     // ---- execute ----
 
     /**
@@ -190,7 +203,23 @@ public class ActionService implements WriteProposals {
             throw new IllegalStateException("action " + actionId + " is already being executed");
         }
         audit.append(AuditEvent.of(now, executing, null));
+        try {
+            return run(executing, confirmed, caller);
+        } catch (RuntimeException e) {
+            // whatever happens, the action never stays EXECUTING
+            if (e instanceof ToolFailure) {
+                LOG.warn("Action {} ({}) not carried out: {}", actionId, confirmed.toolName(), e.getMessage());
+            } else {
+                LOG.error("Action {} ({}) failed before or around its write", actionId, confirmed.toolName(), e);
+            }
+            return finish(executing, ActionStatus.FAILED, e instanceof ToolFailure f
+                    ? f.getMessage()
+                    : "the change failed because of an internal error; whether it was applied is unknown");
+        }
+    }
 
+    private PendingAction run(PendingAction executing, PendingAction confirmed, RequestContext caller) {
+        String actionId = confirmed.id();
         CatalogTool tool = catalog.tools().stream().filter(t -> t.name().equals(confirmed.toolName())).findFirst()
                 .orElse(null);
         if (tool == null) {

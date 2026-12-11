@@ -17,6 +17,8 @@ import tools.jackson.databind.json.JsonMapper;
 /** Parsing and shape validation of {@link SpecialistResponse}. No judgement of content. */
 public final class SpecialistResponses {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(SpecialistResponses.class);
+
     private static final ObjectMapper JSON = JsonMapper.builder()
             .changeDefaultPropertyInclusion(incl -> incl.withValueInclusion(JsonInclude.Include.NON_EMPTY))
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
@@ -34,8 +36,8 @@ public final class SpecialistResponses {
 
     /**
      * Parses the model's reply and checks its shape: a JSON object (a Markdown code fence around it is tolerated),
-     * a known {@code status}, a non-blank {@code answer}, entities with type and id, a known confidence, and a size
-     * within {@code maxTokens}.
+     * a known {@code status}, a non-blank {@code answer}, a known confidence, and a size within {@code maxTokens}.
+     * Entity entries without type or id are dropped (logged), not rejected.
      */
     public static Validation validate(String text, int maxTokens, TokenCountEstimator estimator) {
         String json = stripCodeFence(text == null ? "" : text.strip());
@@ -56,11 +58,15 @@ public final class SpecialistResponses {
         if (response.answer() == null || response.answer().isBlank()) {
             problems.add("'answer' is required");
         }
-        for (EntityRef e : response.entities()) {
-            if (e == null || blank(e.type()) || blank(e.id())) {
-                problems.add("every entry in 'entities' needs 'type' and 'id'");
-                break;
-            }
+        // entities are metadata for the entity register: an entry without type or id is dropped, never a reason to
+        // reject a correct answer (a rejection costs repair calls and can end the specialist's part as an error)
+        List<EntityRef> usable = response.entities().stream()
+                .filter(e -> e != null && !blank(e.type()) && !blank(e.id()))
+                .toList();
+        if (usable.size() < response.entities().size()) {
+            LOG.debug("dropped {} entity entries without type or id", response.entities().size() - usable.size());
+            response = new SpecialistResponse(response.status(), response.answer(), usable, response.evidence(),
+                    response.assumptions(), response.confidence(), response.missingInfo());
         }
         if (response.confidence() != null && !CONFIDENCE.contains(response.confidence())) {
             problems.add("'confidence' must be high, medium or low, was " + quote(response.confidence()));
@@ -82,7 +88,7 @@ public final class SpecialistResponses {
     /** The envelope's fields, for the repair prompt: what a valid reply looks like. */
     static String example() {
         return JSON.writeValueAsString(Map.of(
-                "status", "complete | needs_info | cannot_handle | error",
+                "status", String.join(" | ", SpecialistResponse.Status.ALL),
                 "answer", "...",
                 "entities", List.of(Map.of("type", "project", "id", "30123", "name", "Apollo")),
                 "evidence", List.of("abc_get_project_health(30123)"),

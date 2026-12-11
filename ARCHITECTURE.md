@@ -104,6 +104,9 @@ Considered but not used:
 | `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
 | `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (an envelope's JSON) as the answer; the user gets that envelope's `answer` (exact match). |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
+| `PlanCheckingChatModel` + `plan-repair` prompt | The supervisor's planner fails the turn on an unparseable plan, an unknown or missing agent name, and returns an empty answer for `done` without a response. It has no guardrail or retry hook (`SupervisorAgentServiceImpl` offers none). The supervisor's model is wrapped: each plan is parsed exactly as LangChain4j parses it (`JsonParsingUtils.extractAndParseJson`, a public class in an `internal` package: re-check on upgrade) and sent back with what was wrong (§16). |
+| `TurnFailedException` | LangChain4j surfaces provider failures as its own exceptions, wrapped in agent-invocation exceptions; a host needs one typed failure with a reason it can word for the user. |
+| `TurnHandle.uninterruptibly` | A cancel or timeout interrupts the worker; a confirmed write must never be interrupted halfway (§16). |
 | `ToolErrorHandlers`, `ToolFailure`, `ToolResponses` | LangChain4j's sync defaults rethrow argument errors and hallucinated tool names (failing the turn) and send raw exception messages to the model. Ours send structured JSON and never leak internal exception text. |
 
 ## 5. Extension points for later phases
@@ -159,6 +162,11 @@ Considered but not used:
     in the background. The per-request limit is the profile's `timeout`. *Resolved in Phase 3a: with LangChain4j's
     JDK HTTP client an interrupted model call ends at once and the JDK closes the connection
     (`InterruptedModelCallTest`, on a JDK 21 runtime; §14).*
+
+12. **No repair for the supervisor's own plans** (found in hardening). An invalid plan fails the turn; `done`
+    without `response` gives an empty answer. *Worked around with `PlanCheckingChatModel` (§16).*
+13. **No token streaming from a supervisor** (§14.1).
+14. **LangChain4j's human-in-the-loop pauses only between agents and freezes the conversation** (§15.1).
 
 ## 7. Dependency notes
 
@@ -633,6 +641,26 @@ thread with no limits or cancellation, so `TurnExecutor` provides them around it
 - Tested in `TurnExecutionTest` (limits, busy conversation, cancel, timeout, events, `endConversation`, 25 concurrent
   turns against a limit of 10: 10 run, 15 rejected at once, never more than 10 at a time) and `TurnExecutorTest`.
 
+### 14.1 No token streaming (LangChain4j limitation)
+
+The answer reaches the caller in one piece, at the end of the turn. LangChain4j 1.24.1-beta34 can't stream a
+supervisor's answer, and this release doesn't work around it (decided 2026-12-11). Verified in the beta34 sources:
+- The supervisor's answer is the `response` argument of the `done` step, a field inside the JSON that
+  `PlannerAgent.plan(...)` returns as an `AgentInvocation`. That call is a non-streaming `ChatModel` structured-output
+  call (`SupervisorPlanner.buildPlannerAgent`), so there are no tokens to stream.
+- Agentic streaming exists (`TokenStream` output, `StreamingResponse`), but a planner forwards an agent's stream only
+  when `PlannerExecutor.propagateStreaming()` is true, that is when the planner has already ended
+  (`allowStreamingOutput && planner.terminated()`). A supervisor ends only on the planning call after the last agent,
+  so a specialist's stream is always collected first. Our specialists also answer in the JSON envelope (§11), which
+  isn't text for the user.
+
+What callers get instead: `TurnListener` events as the turn progresses (an agent starts, a tool runs, an action is
+proposed), enough for a "Looking up project health…" indicator.
+
+If streaming is needed later, the least-bad option is an extra streaming call after the supervisor ends that writes
+the final answer from the supervisor's draft and the specialists' results. That costs one more model call per turn
+and adds latency before the first token. It belongs in the next release.
+
 ## 15. Write actions with human confirmation (Phase 5)
 
 Agents never change data. A tool that changes data (no `readOnlyHint: true`) is offered to its agents like any
@@ -691,4 +719,55 @@ prompt and the sample `write-actions` skill. Settings: `agentic.actions.ttl` (30
 - One action per proposal; bulk and multi-action approvals are not built (the store and states allow them later).
 - The mock write tools (`abc_add_timesheet_line`, `abc_submit_timesheet`, `abc_update_task_progress`) stand in for
   the real ABC write set, which needs the discovery STOP GATE.
+
+## 16. Loop invariants and hardening (release 1)
+
+Release 1 targets a supervisor-to-agents loop without flaws in the framework. That is made testable as invariants
+that hold for every turn, whatever the model does:
+
+1. Every turn ends exactly once: completed, failed, cancelled or timed out; the listener and the result agree and
+   the conversation is freed.
+2. A turn that doesn't complete leaves nothing in the conversation.
+3. The caller gets an answer or a typed error (`TurnRejectedException`, `TurnCancelledException`,
+   `TurnFailedException` with a reason: `MODEL_UNAVAILABLE`, `MODEL_REFUSED`, `INVALID_MODEL_OUTPUT`, `INTERNAL`);
+   never a blank answer, raw JSON or an untyped exception.
+4. No write without a confirmed action, executed at most once, never interrupted halfway; after its turn ends a
+   confirmed action is final or open again, never `CONFIRMED` or `EXECUTING`, and its outcome is on record even if
+   the model call after the write fails.
+5. Every turn is bounded (turn timeout, delegation, tool-call and repair limits).
+6. A specialist's malformed envelope is repaired or reported; a supervisor's malformed plan is repaired or the turn
+   fails typed.
+7. A specialist with data tools answers `complete` or `needs_confirmation` only after a tool call in that call
+   (shape check, not a judgement of the content).
+
+**Where the framework stops and the AI proxy starts.** Retries, rate limits, budgets, fallback models and content
+filters belong to the AI proxy in front of the models (decided 2026-12-11). When the proxy refuses or fails, the
+framework's job is invariant 1–4: the turn ends cleanly with `MODEL_UNAVAILABLE` or `MODEL_REFUSED`.
+
+**What hardening changed** (each with a test in `LoopInvariantsTest` or `AbcActionsTest`):
+
+| Flaw found | Fix |
+|---|---|
+| A failed model call reached the caller as whatever LangChain4j threw | `TurnFailedException` with a reason, classified from the cause chain; the original is the cause |
+| An unparseable plan, an unknown or missing agent name, or `done` without a response failed the turn or gave an empty answer | `PlanCheckingChatModel`: the plan is sent back once (`agentic.limits.plan-repairs`, default 1) with what was wrong (`plan-repair` prompt); if it stays invalid the turn fails `INVALID_MODEL_OUTPUT` |
+| A turn waited for the previous summary for up to the whole turn timeout, so one slow summary call could time out the user's next turn | bounded by `agentic.memory.summary-wait` (10s); the update finishes in the background |
+| A cancel or timeout could interrupt a confirmed write halfway ("outcome unknown") | the write runs in `TurnHandle.uninterruptibly`: a cancel arriving meanwhile takes effect right after it |
+| A confirm turn cancelled before its write left the action `CONFIRMED` for good | the action is open again (`PROPOSED`) when its turn ends before the write |
+| An exception from the precondition check (e.g. the record deleted meanwhile) left the action `EXECUTING` for good | anything that goes wrong after `EXECUTING` ends the action `FAILED` |
+| A turn that proposed a change and then failed or timed out left the proposal open: the user never saw it, but it could be confirmed and the supervisor was told it was waiting | proposals of a turn that doesn't complete become `WITHDRAWN` (final; shown to the supervisor as never delivered) |
+| An entity entry without `type` or `id` rejected the whole envelope; with qwen3-8b this used up the repairs, turned correct answers into errors and pushed turns past the timeout | entity entries without type or id are dropped (logged); the answer stands |
+| The envelope repair prompt listed the statuses without `needs_confirmation`, steering a proposing specialist away from it | the example lists every status from `SpecialistResponse.Status.ALL` |
+| A turn interrupted by a cancel or timeout was logged as an internal error with a stack trace | logged once as cancelled/timed out; `INTERNAL` is reserved for real failures |
+| Right after a timeout, the next message got a bare "already has a turn running" while the worker stopped | the rejection says the previous turn is still stopping; the conversation frees when the worker exits (milliseconds with the JDK HTTP client) |
+| With a real model (qwen3-8b), a specialist sometimes answered `complete` without calling any tool, with invented data (Apollo "GREEN", a made-up manager) | the envelope guardrail checks grounding: a specialist that has data tools must have called one in this call before answering `complete` or `needs_confirmation`; otherwise it is sent back to look the data up (LangChain4j runs the tool calls of the repaired reply). If it never does, its result becomes `status=error`, never invented data |
+
+**Diagnosis.** Logger `io.github.achulaprasanna.agentic.trace` at DEBUG logs every model call in full (messages, the
+tools offered, response format, reply); `dev.langchain4j.agentic.supervisor` at INFO logs each plan. Both are on in
+the sample's test logging.
+
+**Real-model scenarios.** `ScenarioLlmTest` (`@Tag("llm")`, `agentic-sample`) runs conversation scenarios against a
+real model several times each, on fresh mock data: routing, two specialists, follow-ups, missing information,
+off-topic, no data, propose → Confirm / Cancel, a typed "yes", a topic switch while a proposal waits, and hostile
+text planted in tool data. Framework invariants are checked on every turn and fail the test; behavior checks are
+reported as pass rates. Results and their classification: `docs/hardening-results.md`.
 

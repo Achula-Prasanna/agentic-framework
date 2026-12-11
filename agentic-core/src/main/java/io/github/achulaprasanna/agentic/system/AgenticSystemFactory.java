@@ -33,6 +33,7 @@ public class AgenticSystemFactory {
     public static final String SPECIALIST_CONTEXT_PROMPT = "specialist-context";
     public static final String SUMMARY_PROMPT = "conversation-summary";
     public static final String ACTION_OUTCOME_PROMPT = "action-outcome";
+    public static final String PLAN_REPAIR_PROMPT = "plan-repair";
 
     /** What does not change on reload. */
     public record Settings(
@@ -87,6 +88,7 @@ public class AgenticSystemFactory {
         String specialistContext = prompt(SPECIALIST_CONTEXT_PROMPT);
         String summaryPrompt = prompt(SUMMARY_PROMPT);
         String actionOutcomePrompt = prompt(ACTION_OUTCOME_PROMPT);
+        String planRepairPrompt = prompt(PLAN_REPAIR_PROMPT);
         BudgetCheck.check(defs, new BudgetCheck.Inputs(models, tools.catalog(), tools.settings(), skillLibrary,
                 settings.envelope(), settings.contextMaxTokens(), settings.memory().plannerMaxTokens(),
                 specialistContext, estimator));
@@ -99,10 +101,11 @@ public class AgenticSystemFactory {
                         settings.envelope(),
                         settings.memory(),
                         new SpecialistContext(specialistContext, clock))
+                .planRepairPrompt(planRepairPrompt)
                 .build(defs);
         return system.with(skillLibrary, new FrameworkPrompts(summaryPrompt, actionOutcomePrompt),
                 sequence + "-" + fingerprint(defs, skillLibrary, specialistContext, summaryPrompt,
-                        actionOutcomePrompt));
+                        actionOutcomePrompt, planRepairPrompt));
     }
 
     /** The source's prompt file, else the framework default ({@code META-INF/agentic/prompts/<name>.md}). */

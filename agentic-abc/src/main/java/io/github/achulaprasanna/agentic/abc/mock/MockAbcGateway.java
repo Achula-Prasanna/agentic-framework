@@ -162,6 +162,11 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
         return updated;
     }
 
+    /** For tests: the time sheet disappears, as if deleted in ABC meanwhile. */
+    public synchronized void forgetTimesheet(String timesheetId) {
+        timesheets.remove(timesheetId);
+    }
+
     @Override
     public synchronized void checkCanChange(UserContext user, String timesheetId) {
         ownDraft(user, timesheetId);

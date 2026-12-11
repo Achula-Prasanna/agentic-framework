@@ -10,7 +10,8 @@ import java.util.Set;
  *    │                      └──(the confirm turn could not start)──▶ PROPOSED
  *    ├──cancel──▶ CANCELLED
  *    ├──ttl────▶ EXPIRED
- *    └──a newer proposal in the conversation──▶ SUPERSEDED
+ *    ├──a newer proposal in the conversation──▶ SUPERSEDED
+ *    └──the turn that proposed it did not complete (failed, cancelled, timed out)──▶ WITHDRAWN
  * </pre>
  * Only {@code PROPOSED} is open (waiting for the user); every transition is atomic, so a decision is taken once.
  */
@@ -24,9 +25,12 @@ public enum ActionStatus {
     STALE,
     CANCELLED,
     EXPIRED,
-    SUPERSEDED;
+    SUPERSEDED,
+    /** The turn that proposed it did not complete, so the user never saw it. */
+    WITHDRAWN;
 
-    public static final Set<ActionStatus> FINAL = Set.of(EXECUTED, FAILED, DENIED, STALE, CANCELLED, EXPIRED, SUPERSEDED);
+    public static final Set<ActionStatus> FINAL =
+            Set.of(EXECUTED, FAILED, DENIED, STALE, CANCELLED, EXPIRED, SUPERSEDED, WITHDRAWN);
 
     public boolean isOpen() {
         return this == PROPOSED;

@@ -2,6 +2,16 @@
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 
+
+> **Deferred to the next release (2026-12-11).** Release 1 relies on the AI proxy for rate
+> limits, retries, token and cost budgets, content filters (PII, prompt injection on text) and
+> model residency. What only the framework can do is already built: tools filtered per caller
+> (`ToolAccessPolicy`), writes only after confirmation (Phase 5), per-agent tool-call caps and
+> turn timeouts (Phase 3a), tool results treated as data. Clean handling of a failed or refused
+> model call is part of the Hardening phase. Left for the next release: sending user,
+> conversation and agent ids to the proxy, per-user budgets and blocking, and whatever of 6.1+
+> the proxy cannot do.
+
 ## Goal
 Harden the assistant for production. Each user sees only the agents and tools their ABC
 permissions allow. Inputs and outputs are guarded, costs are bounded, data stays where

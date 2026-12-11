@@ -91,6 +91,7 @@ public final class BuiltInContextContributors {
             case CANCELLED -> "cancelled by the user";
             case EXPIRED -> "expired without confirmation";
             case SUPERSEDED -> "replaced by a newer proposal";
+            case WITHDRAWN -> "withdrawn: the reply proposing it never reached the user";
         };
     }
 

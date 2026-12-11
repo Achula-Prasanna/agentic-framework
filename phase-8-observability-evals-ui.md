@@ -2,6 +2,11 @@
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 
+
+> **Order (2026-12-11).** After Hardening and Phase 4. The Hardening phase's scenario runner
+> (repeated runs, pass rates) is the starting point for the evals here. Tracing is the
+> framework's job: the AI proxy sees model calls but not turns, agents or tools.
+
 ## Goal
 Make the assistant observable, measurable and pleasant to use: tracing, a quality gate
 for prompt/definition changes, and a production chat experience inside ABC.

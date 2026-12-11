@@ -2,6 +2,10 @@
 
 Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 
+
+> **Scope (2026-12-11).** No Help RAG in release 1 (next release). Phase 7 is the remaining
+> specialists and the MCP client.
+
 ## Goal
 Cover all seven ABC core modules plus product help, and allow external tools via MCP.
 

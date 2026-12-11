@@ -163,8 +163,14 @@ public final class TurnExecutor implements AutoCloseable {
         TurnHandle.State target = reason == TurnCancelledException.Reason.TIMED_OUT
                 ? TurnHandle.State.TIMED_OUT
                 : TurnHandle.State.CANCELLED;
-        if (!turn.transition(TurnHandle.State.RUNNING, target)) {
-            return false;
+        synchronized (turn.shieldLock) {
+            if (turn.deferCancel(reason)) {
+                LOG.debug("{}: {} held back until its uninterruptible work ends", turn, reason);
+                return true;
+            }
+            if (!turn.transition(TurnHandle.State.RUNNING, target)) {
+                return false;
+            }
         }
         (reason == TurnCancelledException.Reason.TIMED_OUT ? timedOut : cancelled).incrementAndGet();
         String message = reason == TurnCancelledException.Reason.TIMED_OUT
@@ -259,9 +265,15 @@ public final class TurnExecutor implements AutoCloseable {
     private synchronized void admit(TurnHandle turn) {
         TurnRejectedException.Reason reason = null;
         String message = null;
-        if (busyConversations.containsKey(turn.conversationId())) {
+        Object busy = busyConversations.get(turn.conversationId());
+        if (busy != null) {
             reason = TurnRejectedException.Reason.CONVERSATION_BUSY;
-            message = "conversation " + turn.conversationId() + " already has a turn running; wait for it to finish";
+            boolean stopping = busy instanceof TurnHandle t
+                    && (t.state() == TurnHandle.State.CANCELLED || t.state() == TurnHandle.State.TIMED_OUT
+                            || t.state() == TurnHandle.State.FAILED);
+            message = "conversation " + turn.conversationId() + (stopping
+                    ? "'s previous turn ended and is still stopping; try again in a moment"
+                    : " already has a turn running; wait for it to finish");
         } else if (running >= settings.maxConcurrentTurns()) {
             reason = TurnRejectedException.Reason.SERVER_BUSY;
             message = "the assistant is busy (" + running + " turns running); try again shortly";

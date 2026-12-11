@@ -93,6 +93,40 @@ public class ScriptedChatModel implements ChatModel {
                 .build());
     }
 
+    /**
+     * A scripted reply that makes the model call fail instead, as a provider or proxy would: {@code http} (HTTP 503),
+     * {@code timeout}, {@code refused} (content filter), {@code ratelimit}, {@code hang} (blocks until interrupted). Usable in every script.
+     */
+    public static String failure(String kind) {
+        return FAIL + kind;
+    }
+
+    /** {@link #failure} as a specialist reply. */
+    public static AiMessage failing(String kind) {
+        return AiMessage.from(failure(kind));
+    }
+
+    static final String FAIL = "!fail:";
+
+    private static RuntimeException failureFor(String reply) {
+        String kind = reply.substring(FAIL.length());
+        return switch (kind) {
+            case "http" -> new dev.langchain4j.exception.HttpException(503, "upstream unavailable");
+            case "timeout" -> new dev.langchain4j.exception.TimeoutException("request timed out");
+            case "refused" -> new dev.langchain4j.exception.ContentFilteredException("blocked by content filter");
+            case "ratelimit" -> new dev.langchain4j.exception.RateLimitException("too many requests");
+            case "hang" -> {
+                try {
+                    Thread.sleep(30_000); // a model that never answers; ends only by interruption
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                yield new dev.langchain4j.exception.TimeoutException("no answer");
+            }
+            default -> throw new IllegalArgumentException("unknown failure kind " + kind);
+        };
+    }
+
     public synchronized List<ChatRequest> requests() {
         return List.copyOf(requests);
     }
@@ -114,10 +148,17 @@ public class ScriptedChatModel implements ChatModel {
             }
             reply = plannerScript.poll();
         } else if (!specialistScript.isEmpty()) {
-            return ChatResponse.builder().aiMessage(specialistScript.poll()).build();
+            AiMessage next = specialistScript.poll();
+            if (next.text() != null && next.text().startsWith(FAIL)) {
+                throw failureFor(next.text());
+            }
+            return ChatResponse.builder().aiMessage(next).build();
         } else {
             String firstLine = system.lines().findFirst().orElse("");
             reply = envelopeJson("complete", "[" + firstLine + "] handled: " + task(lastUserText(request.messages())));
+        }
+        if (reply.startsWith(FAIL)) {
+            throw failureFor(reply);
         }
         return ChatResponse.builder().aiMessage(AiMessage.from(reply)).build();
     }

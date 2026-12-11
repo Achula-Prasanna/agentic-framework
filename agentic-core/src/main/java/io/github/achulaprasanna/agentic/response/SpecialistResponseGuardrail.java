@@ -1,5 +1,9 @@
 package io.github.achulaprasanna.agentic.response;
 
+import java.util.Set;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.guardrail.OutputGuardrailRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.guardrail.OutputGuardrail;
 import dev.langchain4j.guardrail.OutputGuardrailResult;
@@ -7,7 +11,9 @@ import dev.langchain4j.model.TokenCountEstimator;
 
 /**
  * LangChain4j output guardrail on every specialist: accepts a valid envelope (handing LangChain4j the parsed
- * {@link SpecialistResponse}, so LangChain4j's own parser isn't used) or asks the model to repair it. LangChain4j
+ * {@link SpecialistResponse}, so LangChain4j's own parser isn't used) or asks the model to repair it. A specialist
+ * that has data tools must also have called one before answering {@code complete} or {@code needs_confirmation}
+ * ("answers only from tool results"); otherwise it is asked to look the data up first. LangChain4j
  * bounds the repairs ({@code OutputGuardrailsConfig.maxRetries}) and throws when they run out; the supervisor's error
  * handler then substitutes a {@code status=error} envelope.
  *
@@ -23,6 +29,49 @@ public class SpecialistResponseGuardrail implements OutputGuardrail {
     public SpecialistResponseGuardrail(int maxTokens, TokenCountEstimator estimator) {
         this.maxTokens = maxTokens;
         this.estimator = estimator;
+    }
+
+    /** LangChain4j's skill tools ({@code langchain4j-skills}): reading instructions is not looking up data. */
+    static final Set<String> SKILL_TOOLS = Set.of("activate_skill", "read_skill_resource");
+
+    /** Statuses that claim an answer from data (or a proposed change), so they must rest on a tool call. */
+    static final Set<String> GROUNDED = Set.of(SpecialistResponse.Status.COMPLETE,
+            SpecialistResponse.Status.NEEDS_CONFIRMATION);
+
+    @Override
+    public OutputGuardrailResult validate(OutputGuardrailRequest request) {
+        OutputGuardrailResult shape = validate(request.responseFromLLM().aiMessage());
+        if (!shape.isSuccess()) {
+            return shape;
+        }
+        SpecialistResponse response = SpecialistResponses.validate(
+                request.responseFromLLM().aiMessage().text(), maxTokens, estimator).response();
+        ChatRequest sent = request.chatRequest();
+        if (sent != null && GROUNDED.contains(response.status()) && offersDataTools(sent) && !calledDataTool(sent)) {
+            return reprompt("answered '" + response.status() + "' without calling a tool", groundingPrompt(response));
+        }
+        return shape;
+    }
+
+    /** The agent was offered tools that read or change data (not only skill tools). */
+    static boolean offersDataTools(ChatRequest request) {
+        return request.toolSpecifications() != null && request.toolSpecifications().stream()
+                .anyMatch(t -> !SKILL_TOOLS.contains(t.name()));
+    }
+
+    /** In this call (a specialist starts every call fresh), a data tool returned a result. */
+    static boolean calledDataTool(ChatRequest request) {
+        return request.messages().stream()
+                .anyMatch(m -> m instanceof ToolExecutionResultMessage r && !SKILL_TOOLS.contains(r.toolName()));
+    }
+
+    static String groundingPrompt(SpecialistResponse rejected) {
+        return """
+                Your reply has status "%s", but you have not called any of your tools for this task, so it does not \
+                rest on data. Never answer from memory or examples. Call the tools you need now, then reply again \
+                with the JSON object, using only what the tools returned. If your tools can't answer it, reply with \
+                status "cannot_handle" or "error" and say why."""
+                .formatted(rejected.status());
     }
 
     @Override

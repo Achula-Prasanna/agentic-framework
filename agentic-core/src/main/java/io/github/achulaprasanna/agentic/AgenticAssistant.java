@@ -32,6 +32,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
+import io.github.achulaprasanna.agentic.execution.TurnFailedException;
+import io.github.achulaprasanna.agentic.execution.TurnEvent;
+import io.github.achulaprasanna.agentic.memory.MemorySettings;
+import java.util.function.Function;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -77,6 +81,7 @@ public class AgenticAssistant implements AutoCloseable {
     private final ConversationSummarizer summarizer;
     private final Clock clock;
     private final Duration idleTimeout;
+    private final Duration summaryWait;
     private final TurnExecutor executor;
     private final ActionService actions;
     /** Actions proposed during the conversation's running turn (one turn per conversation at a time). */
@@ -95,7 +100,7 @@ public class AgenticAssistant implements AutoCloseable {
             ContextBudget contextBudget,
             ConversationSummarizer summarizer,
             Clock clock,
-            Duration idleTimeout,
+            MemorySettings memory,
             TaskDecorator taskDecorator,
             ExecutionSettings execution,
             ActionService actions) {
@@ -105,7 +110,8 @@ public class AgenticAssistant implements AutoCloseable {
         this.contextBudget = contextBudget;
         this.summarizer = summarizer;
         this.clock = clock;
-        this.idleTimeout = idleTimeout;
+        this.idleTimeout = memory.idleTimeout();
+        this.summaryWait = memory.summaryWait();
         this.executor = new TurnExecutor(execution, taskDecorator, clock);
         this.actions = actions;
         actions.onProposal((conversationId, action) -> {
@@ -152,7 +158,7 @@ public class AgenticAssistant implements AutoCloseable {
         Objects.requireNonNull(userMessage, "userMessage");
         String conversationId = context.conversationId();
         return executor.start(conversationId, context.user().userId(), limits.timeout(), listener,
-                turn -> runTurn(turn, context, userMessage));
+                typed(conversationId, turn -> runTurn(turn, context, userMessage)));
     }
 
     /**
@@ -178,6 +184,37 @@ public class AgenticAssistant implements AutoCloseable {
             turn.cancel();
             throw new AgenticException("interrupted while waiting for the answer", e);
         }
+    }
+
+    /**
+     * A turn body whose failures reach the caller as {@link TurnFailedException} (classified, the original as cause);
+     * a cancellation stays a {@link TurnCancelledException}.
+     */
+    private Function<TurnHandle, AssistantReply> typed(
+            String conversationId, Function<TurnHandle, AssistantReply> body) {
+        return turn -> {
+            try {
+                return body.apply(turn);
+            } catch (RuntimeException e) {
+                // the turn didn't complete: the user never sees what it proposed, so nobody may confirm it
+                List<PendingAction> unseen = turnProposals.remove(conversationId);
+                if (unseen != null) {
+                    unseen.forEach(a -> actions.withdraw(a.id(), "the turn that proposed it did not complete"));
+                }
+                if (e instanceof TurnCancelledException || turn.state() == TurnHandle.State.CANCELLED
+                        || turn.state() == TurnHandle.State.TIMED_OUT) {
+                    throw e; // cancelled or timed out: already reported; the failure is just the interruption
+                }
+                TurnFailedException failure = TurnFailedException.of(conversationId, e);
+                if (failure.reason() == TurnFailedException.Reason.INTERNAL) {
+                    LOG.error("Conversation {}: turn failed", conversationId, e);
+                } else {
+                    LOG.warn("Conversation {}: turn failed ({}): {}", conversationId, failure.reason(),
+                            failure.getMessage());
+                }
+                throw failure;
+            }
+        };
     }
 
     /** The turn body, on a worker thread. */
@@ -229,15 +266,65 @@ public class AgenticAssistant implements AutoCloseable {
      */
     public TurnHandle confirmAction(RequestContext context, String actionId, TurnListener listener) {
         PendingAction confirmed = actions.decide(actionId, context, ActionService.Decision.CONFIRM);
+        String conversationId = context.conversationId();
         try {
-            return executor.start(context.conversationId(), context.user().userId(), limits.timeout(), listener,
-                    turn -> {
-                        PendingAction done = actions.execute(confirmed.id(), context);
+            return executor.start(conversationId, context.user().userId(), limits.timeout(),
+                    new ReopeningListener(confirmed.id(), listener),
+                    typed(conversationId, turn -> {
+                        // the write is never interrupted halfway; a cancel or timeout takes effect right after it
+                        PendingAction done = turn.uninterruptibly(() -> actions.execute(confirmed.id(), context));
                         return runTurn(turn, context, outcomeMessage(done, "confirmed"));
-                    });
+                    }));
         } catch (TurnRejectedException e) {
             actions.reopen(confirmed.id());
             throw e;
+        }
+    }
+
+    /**
+     * Puts a confirmed action back to open if its turn ends before the write started (cancelled, timed out or failed
+     * first), so a confirmation is never left hanging; after the write started this does nothing. Runs before the
+     * caller's listener and before the turn's result completes.
+     */
+    private final class ReopeningListener implements TurnListener {
+        private final String actionId;
+        private final TurnListener delegate;
+
+        ReopeningListener(String actionId, TurnListener delegate) {
+            this.actionId = actionId;
+            this.delegate = delegate == null ? TurnListener.NONE : delegate;
+        }
+
+        @Override
+        public void started(TurnHandle turn) {
+            delegate.started(turn);
+        }
+
+        @Override
+        public void progress(TurnHandle turn, TurnEvent event) {
+            delegate.progress(turn, event);
+        }
+
+        @Override
+        public void actionProposed(TurnHandle turn, PendingAction action) {
+            delegate.actionProposed(turn, action);
+        }
+
+        @Override
+        public void finished(TurnHandle turn, AssistantReply reply) {
+            delegate.finished(turn, reply);
+        }
+
+        @Override
+        public void failed(TurnHandle turn, Throwable error) {
+            actions.reopen(actionId);
+            delegate.failed(turn, error);
+        }
+
+        @Override
+        public void cancelled(TurnHandle turn, TurnCancelledException.Reason reason) {
+            actions.reopen(actionId);
+            delegate.cancelled(turn, reason);
         }
     }
 
@@ -251,7 +338,8 @@ public class AgenticAssistant implements AutoCloseable {
     public TurnHandle cancelAction(RequestContext context, String actionId, TurnListener listener) {
         PendingAction cancelled = actions.decide(actionId, context, ActionService.Decision.CANCEL);
         return executor.start(context.conversationId(), context.user().userId(), limits.timeout(), listener,
-                turn -> runTurn(turn, context, outcomeMessage(cancelled, "cancelled")));
+                typed(context.conversationId(),
+                        turn -> runTurn(turn, context, outcomeMessage(cancelled, "cancelled"))));
     }
 
     /** The conversation's latest proposed changes, newest first (e.g. to show open confirmation cards again). */
@@ -379,14 +467,17 @@ public class AgenticAssistant implements AutoCloseable {
         }));
     }
 
-    /** Waits (up to the turn timeout) for this conversation's summary update, so the next context includes it. */
+    /**
+     * Waits (up to {@code agentic.memory.summary-wait}) for this conversation's summary update, so the next context
+     * includes it; past that the turn goes on with the previous summary and the update finishes in the background.
+     */
     private void awaitPendingSummary(String conversationId) {
         Future<?> pending = pendingSummaries.remove(conversationId);
         if (pending == null) {
             return;
         }
         try {
-            pending.get(limits.timeout().toMillis(), TimeUnit.MILLISECONDS);
+            pending.get(summaryWait.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             LOG.warn("Conversation {}: summary update still running; this turn uses the previous summary",
                     conversationId);

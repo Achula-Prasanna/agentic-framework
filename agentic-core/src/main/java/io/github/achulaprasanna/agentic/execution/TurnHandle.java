@@ -4,6 +4,7 @@ import io.github.achulaprasanna.agentic.AssistantReply;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * One running turn, returned at once by {@code AgenticAssistant.submit}: its {@link #result()}, its {@link #state()}
@@ -30,6 +31,10 @@ public final class TurnHandle {
     private final AtomicReference<State> state = new AtomicReference<>(State.RUNNING);
     private final CompletableFuture<AssistantReply> result = new CompletableFuture<>();
     private final TurnExecutor executor;
+    /** Guards {@link #shielded} against a concurrent cancel (see {@link #uninterruptibly}). */
+    final Object shieldLock = new Object();
+    private boolean shielded;
+    private TurnCancelledException.Reason deferredCancel;
 
     TurnHandle(String id, String conversationId, String userId, Instant startedAt, TurnExecutor executor) {
         this.id = id;
@@ -70,8 +75,8 @@ public final class TurnHandle {
     /**
      * Stops the turn: the worker is interrupted, its slot and the conversation are freed, and nothing is recorded.
      *
-     * @return {@code true} if this call cancelled the turn; {@code false} if it had already ended or is recording
-     *     its answer
+     * @return {@code true} if this call cancelled the turn (or, during {@link #uninterruptibly} work, will cancel it
+     *     right after); {@code false} if it had already ended or is recording its answer
      */
     public boolean cancel() {
         return executor.cancel(this, TurnCancelledException.Reason.CANCELLED);
@@ -80,6 +85,55 @@ public final class TurnHandle {
     /** Called by the turn's body right before it records the answer; {@code false} if the turn was cancelled. */
     public boolean commit() {
         return state.compareAndSet(State.RUNNING, State.COMMITTING);
+    }
+
+    /**
+     * Runs work that must not be interrupted halfway, such as a confirmed change to data: a cancel or a timeout that
+     * arrives meanwhile is held back and takes effect right after it (the turn then ends {@code CANCELLED} or
+     * {@code TIMED_OUT}). The work should be bounded by its own timeouts.
+     *
+     * @throws TurnCancelledException if the turn had already ended before the work started (it doesn't run), or was
+     *     cancelled while it ran (after it finished)
+     */
+    public <T> T uninterruptibly(Supplier<T> work) {
+        synchronized (shieldLock) {
+            if (state.get() != State.RUNNING) {
+                throw new TurnCancelledException(TurnCancelledException.Reason.CANCELLED,
+                        "the turn ended before the work started (" + this + ")");
+            }
+            shielded = true;
+        }
+        T result;
+        try {
+            result = work.get();
+        } finally {
+            TurnCancelledException.Reason deferred;
+            synchronized (shieldLock) {
+                shielded = false;
+                deferred = deferredCancel;
+                deferredCancel = null;
+            }
+            if (deferred != null) {
+                executor.cancel(this, deferred);
+            }
+        }
+        if (state.get() == State.CANCELLED || state.get() == State.TIMED_OUT) {
+            throw new TurnCancelledException(state.get() == State.TIMED_OUT
+                    ? TurnCancelledException.Reason.TIMED_OUT
+                    : TurnCancelledException.Reason.CANCELLED, "cancelled after uninterruptible work");
+        }
+        return result;
+    }
+
+    /** Called under {@link #shieldLock}: holds a cancel back while uninterruptible work runs. */
+    boolean deferCancel(TurnCancelledException.Reason reason) {
+        if (!shielded) {
+            return false;
+        }
+        if (deferredCancel == null) {
+            deferredCancel = reason;
+        }
+        return true;
     }
 
     boolean transition(State from, State to) {

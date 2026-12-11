@@ -47,10 +47,20 @@ class SpecialistResponsesTest {
                 .containsExactly(
                         "'status' must be one of [complete, needs_info, needs_confirmation, cannot_handle, error], was 'done'",
                         "'answer' is required",
-                        "every entry in 'entities' needs 'type' and 'id'",
                         "'confidence' must be high, medium or low, was 'sure'");
         assertThat(validate("{\"answer\": \"x\", \"entities\": \"Apollo\"}").problems()).singleElement().asString()
                 .startsWith("the reply is not valid JSON for the envelope");
+    }
+
+    @Test
+    void entityEntriesWithoutTypeOrIdAreDroppedNotAReasonToReject() {
+        Validation v = validate("""
+                {"status": "complete", "answer": "Apollo is red.",
+                 "entities": [{"type": "project", "id": "30123", "name": "Apollo"}, {"name": "Priya"}, null,
+                              {"type": "timesheet"}]}""");
+
+        assertThat(v.isValid()).isTrue();
+        assertThat(v.response().entities()).extracting(e -> e.id()).containsExactly("30123");
     }
 
     @Test
@@ -86,8 +96,14 @@ class SpecialistResponsesTest {
         assertThat(bad.isRetry()).isTrue();
         assertThat(bad.getReprompt()).get().asString()
                 .contains("cannot be accepted: the reply is not valid JSON")
-                .contains("\"status\":\"complete | needs_info | cannot_handle | error\"")
+                .contains("\"status\":\"complete | needs_info | needs_confirmation | cannot_handle | error\"")
                 .contains("don't call tools again")
                 .endsWith("Your previous reply was:\nApollo is red.");
     }
+
+    @Test
+    void theRepairExampleOffersEveryStatus() {
+        assertThat(SpecialistResponses.example()).contains(String.join(" | ", SpecialistResponse.Status.ALL));
+    }
 }
+

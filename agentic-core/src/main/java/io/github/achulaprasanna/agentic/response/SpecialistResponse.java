@@ -35,7 +35,7 @@ public record SpecialistResponse(
     public static final String VERSION = "specialist-response-v1";
 
     public SpecialistResponse {
-        entities = entities == null ? List.of() : List.copyOf(entities);
+        entities = entities == null ? List.of() : entities.stream().filter(java.util.Objects::nonNull).toList();
         evidence = evidence == null ? List.of() : List.copyOf(evidence);
         assumptions = assumptions == null ? List.of() : List.copyOf(assumptions);
         missingInfo = missingInfo == null ? List.of() : List.copyOf(missingInfo);

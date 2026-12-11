@@ -68,14 +68,18 @@ already ships in `WEB-INF/lib` are `provided` scope in modules deployed into ABC
   and propose the least-bad option. Never silently work around it.
 
 ## Phase status
-Build order, decided 2026-12-10 (finish the in-memory backend first, then storage, then the host
-integration):
+Build order, revised 2026-12-11 (harden what is built against real models first, then storage,
+observability and the host integration). Release 1 targets a flawless supervisor-to-agents loop;
+retries, rate limits, budgets and content filters are the AI proxy's job, not the framework's.
 - [x] Phase 1 — Skeleton (definitions from classpath, supervisor routing, model registry, custom agents)
 - [x] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
 - [x] Phase 3a — Thread handling (bounded execution, per-server and per-user caps, cancellation, timeouts)
 - [x] Phase 5 — Write actions with human confirmation (pause/resume, audit), in memory first
+- [ ] Hardening — Real-model tests, loop invariants, fault injection (`phase-hardening-real-models.md`)
 - [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory, pending actions)
-- [ ] Phase 3b — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
-- [ ] Phase 6 — Security and governance (permission-filtered tools, guardrails, budgets, residency)
-- [ ] Phase 7 — Full ABC coverage (remaining specialists, Help RAG, MCP client)
 - [ ] Phase 8 — Observability, evals, production chat UI
+- [ ] Phase 3b — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
+- [ ] Phase 7 — Full ABC coverage (remaining specialists, MCP client; no Help RAG in release 1)
+
+Next release: Phase 6 (identity to the AI proxy, per-user budgets and limits; most of the rest is
+the proxy's job or already built), token streaming if LangChain4j supports it, Help RAG.
