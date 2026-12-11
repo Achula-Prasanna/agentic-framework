@@ -62,7 +62,8 @@ public class ResourceTools {
 
     @Tool(name = "abc_get_overallocated_resources", value = """
             Lists people whose allocated hours exceed their capacity, one entry per person and month, with the \
-            projects they are allocated to in that month.""", metadata = """
+            projects they are allocated to in that month. For "who on project X is overallocated", call it for \
+            the period and keep the people whose projects include X; no resource ids are needed.""", metadata = """
             {"domainHint": "resource", "readOnlyHint": true}""")
     public String getOverallocatedResources(
             @P("first month (YYYY-MM)") String fromMonth,

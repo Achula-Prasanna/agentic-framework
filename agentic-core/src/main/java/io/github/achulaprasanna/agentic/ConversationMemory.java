@@ -108,6 +108,11 @@ final class ConversationMemory {
             try {
                 summarizer.update(conversationId, transcript, summaryPrompt);
             } catch (RuntimeException e) {
+                if (Thread.currentThread().isInterrupted()) {
+                    // cancelled because the conversation was released: nothing is lost
+                    LOG.debug("Conversation {}: summary update cancelled", conversationId);
+                    return;
+                }
                 // the turns stay in the verbatim window; the next turn tries again
                 LOG.warn("Conversation {}: summary update failed", conversationId, e);
             }

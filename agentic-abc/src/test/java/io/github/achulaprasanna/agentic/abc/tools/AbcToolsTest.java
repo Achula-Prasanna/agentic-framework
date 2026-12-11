@@ -132,6 +132,9 @@ class AbcToolsTest {
                 .hasMessageContaining("limit must be between 1 and 50");
         assertThatThrownBy(() -> projects.searchProjects(null, null, null, "not-a-cursor", scope))
                 .hasMessageContaining("unknown cursor");
+        assertThatThrownBy(() -> projects.searchProjects(null, "RED", null, null, scope))
+                .isInstanceOfSatisfying(ToolFailure.class, f -> assertThat(f.code()).isEqualTo("invalid_argument"))
+                .hasMessageContaining("health values");
     }
 
     @Test

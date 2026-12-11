@@ -1,5 +1,6 @@
 package io.github.achulaprasanna.agentic.abc.tools;
 
+import static io.github.achulaprasanna.agentic.abc.tools.ToolSupport.invalid;
 import static io.github.achulaprasanna.agentic.abc.tools.ToolSupport.json;
 import static io.github.achulaprasanna.agentic.abc.tools.ToolSupport.notFound;
 import static io.github.achulaprasanna.agentic.abc.tools.ToolSupport.optional;
@@ -12,9 +13,13 @@ import io.github.achulaprasanna.agentic.abc.gateway.ProjectGateway;
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agentic.scope.AgenticScope;
+import java.util.Locale;
+import java.util.Set;
 
 /** Read tools for ABC projects. Every call runs as the current user, through the {@link ProjectGateway}. */
 public class ProjectTools {
+
+    private static final Set<String> STATUSES = Set.of("ACTIVE", "ON_HOLD", "COMPLETED", "CANCELLED");
 
     private final ProjectGateway gateway;
 
@@ -25,7 +30,8 @@ public class ProjectTools {
     @Tool(name = "abc_search_projects", value = """
             Finds projects by name or id, optionally by status. Returns id, name, status, manager and overall \
             health per project. Use it to find a project's id when the user names a project; the other project \
-            tools need the id.""", metadata = """
+            tools need the id. To find projects by health (e.g. every RED project), omit the text and read the \
+            health of each project listed.""", metadata = """
             {"domainHint": "project", "readOnlyHint": true}""")
     public String searchProjects(
             @P(value = "part of the project name or id, e.g. 'Apollo'; omit to list all projects", required = false)
@@ -35,7 +41,7 @@ public class ProjectTools {
             @P(value = "page size, 1-50, default 20", required = false) Integer limit,
             @P(value = "nextCursor from the previous result, to get the next page", required = false) String cursor,
             AgenticScope scope) {
-        var query = new ProjectGateway.ProjectQuery(optional(text), optional(status));
+        var query = new ProjectGateway.ProjectQuery(optional(text), projectStatus(status));
         return page(gateway.searchProjects(user(scope), query, pageRequest(limit, cursor)),
                 "No project matches. Try a shorter part of the name.");
     }
@@ -94,5 +100,15 @@ public class ProjectTools {
         }
         return json(gateway.updateTaskProgress(user(scope), required("projectId", projectId),
                 required("taskId", taskId), percentComplete));
+    }
+
+    /** A status filter the model can act on when wrong: health values are the usual mix-up. */
+    private static String projectStatus(String status) {
+        String value = optional(status);
+        if (value == null || STATUSES.contains(value.toUpperCase(Locale.ROOT))) {
+            return value;
+        }
+        throw invalid("'" + value + "' is not a project status; use ACTIVE, ON_HOLD, COMPLETED or CANCELLED. "
+                + "GREEN, AMBER and RED are health values: omit the status and read each project's health.");
     }
 }
