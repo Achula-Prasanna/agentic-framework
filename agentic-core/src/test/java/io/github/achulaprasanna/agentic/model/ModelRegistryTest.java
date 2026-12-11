@@ -83,8 +83,8 @@ class ModelRegistryTest {
         var scripted = new ScriptedModelProvider();
         var registry = new ModelRegistry(
                 Map.of(
-                        "default", new ModelProfile("default", "scripted", "m1", null, null, null, null, null),
-                        "fast", new ModelProfile("fast", "scripted", "m2", null, null, null, null, null)),
+                        "default", new ModelProfile("default", "scripted", "m1", null, null, null, null, null, false, null, null),
+                        "fast", new ModelProfile("fast", "scripted", "m2", null, null, null, null, null, false, null, null)),
                 List.of(scripted));
 
         assertThat(registry.chatModel("default")).isSameAs(registry.chatModel("default"));
@@ -97,7 +97,7 @@ class ModelRegistryTest {
     @Test
     void unknownProviderFailsAtStartup() {
         assertThatThrownBy(() -> new ModelRegistry(
-                        Map.of("x", new ModelProfile("x", "watson", "m", null, null, null, null, null)),
+                        Map.of("x", new ModelProfile("x", "watson", "m", null, null, null, null, null, false, null, null)),
                         List.of(new OpenAiCompatibleModelProvider())))
                 .isInstanceOf(DefinitionException.class)
                 .hasMessageContaining("model profile 'x': no ModelProvider supports provider 'watson'");
@@ -106,7 +106,7 @@ class ModelRegistryTest {
     @Test
     void unknownProfileFails() {
         var registry = new ModelRegistry(
-                Map.of("default", new ModelProfile("default", "openai", "m", null, null, null, null, null)),
+                Map.of("default", new ModelProfile("default", "openai", "m", null, null, null, null, null, false, null, null)),
                 List.of(new OpenAiCompatibleModelProvider()));
         assertThatThrownBy(() -> registry.chatModel("nope")).hasMessageContaining("unknown model profile 'nope'");
     }
@@ -117,7 +117,7 @@ class ModelRegistryTest {
         assertThat(provider.supports("lmstudio")).isTrue();
         assertThat(provider.supports("ollama")).isFalse();
         var model = provider.create(new ModelProfile(
-                "local", "lmstudio", "qwen2.5", "http://localhost:1234/v1", 0.0, Duration.ofSeconds(5), null, null));
+                "local", "lmstudio", "qwen2.5", "http://localhost:1234/v1", 0.0, Duration.ofSeconds(5), null, null, false, null, null));
         assertThat(model).isInstanceOf(OpenAiChatModel.class);
     }
 

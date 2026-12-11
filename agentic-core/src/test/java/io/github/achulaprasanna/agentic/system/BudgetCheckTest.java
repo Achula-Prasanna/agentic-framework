@@ -40,39 +40,37 @@ class BudgetCheckTest {
     }
 
     private static final AgentDefinition SUPERVISOR =
-            new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "Route.", "sup.md");
-    private static final AgentDefinition SPECIALIST = new AgentDefinition("gamma", AgentType.SPECIALIST,
-            "Answers project questions.", "fast", null, null, "Gamma.", "gamma.md",
-            List.of("project"), 3,
-            List.of("alpha-rules"));
+            AgentDefinition.builder("sup", AgentType.SUPERVISOR, "sup.md").description("s").model("default").systemPrompt("Route.").build();
+    private static final AgentDefinition SPECIALIST = AgentDefinition.builder("gamma", AgentType.SPECIALIST, "gamma.md").description("Answers project questions.").model("fast").systemPrompt("Gamma.").domains(List.of("project")).maxToolCalls(3).skills(List.of("alpha-rules")).build();
 
     @Test
     void agentsThatFitPassAndProfilesWithoutAWindowAreNotChecked() {
-        assertThatCode(() -> BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(16_000, 16_000, null)))
-                .doesNotThrowAnyException();
+        assertThat(BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(16_000, 16_000, null))).isEmpty();
         assertThatCode(() -> BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(null, null, null)))
                 .doesNotThrowAnyException();
     }
 
     @Test
-    void aSpecialistThatCannotFitFailsWithTheArithmetic() {
+    void aSpecialistThatMayNotFitIsAWarningWithTheArithmetic() {
         // 3 tool calls x 2000 tokens alone exceed a 4k window
-        assertThatThrownBy(() -> BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(null, 4096, null)))
-                .hasMessageContaining("gamma.md: needs up to ~")
-                .hasMessageContaining("model profile 'fast' has contextWindow 4096")
-                .hasMessageContaining("tool results 3x2000 6000")
-                .hasMessageContaining("repair 1600")
-                .hasMessageContaining("Lower limits.maxToolCalls");
+        assertThat(BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(null, 4096, null)))
+                .singleElement().asString()
+                .contains("gamma.md: may need up to ~")
+                .contains("model profile 'fast' has contextWindow 4096")
+                .contains("tool results 3x2000 6000")
+                .contains("repair 1600")
+                .contains("Lower limits.maxToolCalls");
     }
 
     @Test
     void theSupervisorIsCheckedWithLangChain4jsPlannerPromptMeasured() {
         assertThat(BudgetCheck.plannerPromptTokens(TOKENS)).isBetween(200, 800);
         // context 3000 + planner memory 2000 + envelope 800 + request + reply + planner prompt > 6000
-        assertThatThrownBy(() -> BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(6000, null, null)))
-                .hasMessageContaining("sup.md: needs up to ~")
-                .hasMessageContaining("context 3000 + planner memory 2000 + last envelope 800")
-                .hasMessageContaining("Lower agentic.context.max-tokens");
+        assertThat(BudgetCheck.check(List.of(SUPERVISOR, SPECIALIST), inputs(6000, null, null)))
+                .singleElement().asString()
+                .contains("sup.md: may need up to ~")
+                .contains("context 3000 + planner memory 2000 + last envelope 800")
+                .contains("Lower agentic.context.max-tokens");
     }
 
     @Test

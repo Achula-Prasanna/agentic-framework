@@ -83,7 +83,8 @@ Considered but not used:
 | `CustomAgent` (one method) | A Spring-friendly contract for the bean. It's adapted to LangChain4j's `nonAiAgentBuilder`, so no custom agent runtime is involved. |
 | `InvocationRecorder` | Thin `AgentListener` keyed by memory id. `AgentMonitor` exists but is aimed at HTML reports and whole executions; a per-turn list was simpler. |
 | `TurnExecutor`, `TurnHandle`, `TurnListener`, `TurnStats`, `ExecutionSettings` (package `execution`) | LangChain4j runs an agentic system synchronously on the calling thread: no wall-clock limit for a whole run, no concurrency limits, no cancellation, no run-level events (§14). |
-| `AgenticFrameworkConfiguration`, `@EnableAgenticFramework` | No plain-Spring integration (only Boot starters, which are excluded). |
+| `AgenticFrameworkConfiguration` (wiring), `AgenticSettingsConfiguration` (one settings bean per `agentic.*` group), `@EnableAgenticFramework` | No plain-Spring integration (only Boot starters, which are excluded). |
+| `AgenticAssistant` (turn flow: submit, chat, confirm, cancel, end) with package-private `ConversationMemory` (summaries, activity, context data) and `ProposalTracker` (proposals per turn, withdrawal, reopening) | The facade the host calls; split by concern so each piece reads on its own. |
 | `ToolSource`, `BeanToolSource` | LangChain4j scans tools only from objects handed to `AiServices.tools(...)`; there is no Spring bean scan and no common interface for "a supplier of specs + executors" that MCP could implement later. |
 | `ToolCatalog`, `ToolMetadata` | LangChain4j has no domain-based tool selection. `McpToolProvider.filter` exists for MCP only; selection over all sources by our metadata keys is ours. |
 | `AgentToolProvider` + `GuardedToolExecutor` (per-call tool budget, result cap) | `maxToolCallingRoundTrips` **throws** when exceeded, failing the whole turn. Our per-invocation counter answers the model with `tool_budget_exhausted` so it can still reply with what it has. LangChain4j has no tool-result size cap. |
@@ -398,8 +399,9 @@ for budgeting.
   supervisor = planner prompt (measured from LangChain4j, ~370) + agent cards + `agentic.context.max-tokens` +
   `agentic.memory.planner-max-tokens` + one envelope + request reserve 300 + reply (`maxOutputTokens` or 500);
   specialist = prompt with skills list and date context + task 300 + tool specs + `maxToolCalls` × the largest
-  selected result cap + skill bodies + one repair (2 × envelope) + reply (≥ envelope cap). Also fails when a
-  specialist profile's `maxOutputTokens` is below the envelope cap. Deliberately worst-case.
+  selected result cap + skill bodies + one repair (2 × envelope) + reply (≥ envelope cap). Deliberately worst-case,
+  so an overrun is a startup **warning** (an estimate, and it depends on LangChain4j's internal planner prompt).
+  Startup **fails** only when a specialist profile's `maxOutputTokens` is below the envelope cap (certain breakage).
 - **Trimming** (`ContextBudget`): order as in §8.5; dropped turns are announced in the `recentTurns` block with a
   pointer to the recall agent; the summary cut keeps whole words and is marked `[summary shortened]`. If the
   context is still over budget, it is used with a warning (only the template or a custom block can cause that).
@@ -749,8 +751,8 @@ framework's job is invariant 1–4: the turn ends cleanly with `MODEL_UNAVAILABL
 | Flaw found | Fix |
 |---|---|
 | A failed model call reached the caller as whatever LangChain4j threw | `TurnFailedException` with a reason, classified from the cause chain; the original is the cause |
-| An unparseable plan, an unknown or missing agent name, or `done` without a response failed the turn or gave an empty answer | `PlanCheckingChatModel`: the plan is sent back once (`agentic.limits.plan-repairs`, default 1) with what was wrong (`plan-repair` prompt); if it stays invalid the turn fails `INVALID_MODEL_OUTPUT` |
-| A turn waited for the previous summary for up to the whole turn timeout, so one slow summary call could time out the user's next turn | bounded by `agentic.memory.summary-wait` (10s); the update finishes in the background |
+| An unparseable plan, an unknown or missing agent name, or `done` without a response failed the turn or gave an empty answer | `PlanCheckingChatModel`: the plan is sent back once with what was wrong (`plan-repair` prompt); if it stays invalid the turn fails `INVALID_MODEL_OUTPUT` |
+| A turn waited for the previous summary for up to the whole turn timeout, so one slow summary call could time out the user's next turn | a turn waits at most a quarter of its timeout (10 s at most); the update finishes in the background |
 | A cancel or timeout could interrupt a confirmed write halfway ("outcome unknown") | the write runs in `TurnHandle.uninterruptibly`: a cancel arriving meanwhile takes effect right after it |
 | A confirm turn cancelled before its write left the action `CONFIRMED` for good | the action is open again (`PROPOSED`) when its turn ends before the write |
 | An exception from the precondition check (e.g. the record deleted meanwhile) left the action `EXECUTING` for good | anything that goes wrong after `EXECUTING` ends the action `FAILED` |

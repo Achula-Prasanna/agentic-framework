@@ -26,9 +26,4 @@ public record AssistantReply(
         proposedActions = proposedActions == null ? List.of() : List.copyOf(proposedActions);
     }
 
-    /** A reply without proposed actions. */
-    public AssistantReply(
-            String answer, List<String> invokedAgents, List<SpecialistResult> specialistResults, String graphVersion) {
-        this(answer, invokedAgents, specialistResults, graphVersion, List.of());
-    }
 }

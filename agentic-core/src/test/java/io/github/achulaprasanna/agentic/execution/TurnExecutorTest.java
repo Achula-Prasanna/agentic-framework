@@ -23,7 +23,7 @@ class TurnExecutorTest {
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 }
-                return new AssistantReply("ok", List.of(), List.of(), "1-x");
+                return new AssistantReply("ok", List.of(), List.of(), "1-x", List.of());
             });
             assertThatThrownBy(() -> executor.start("c2", "kim", Duration.ofSeconds(10), null, t -> null))
                     .isInstanceOf(TurnRejectedException.class); // the only turn slot is taken
@@ -46,7 +46,7 @@ class TurnExecutorTest {
                             e -> assertThat(e.reason()).isEqualTo(TurnRejectedException.Reason.CONVERSATION_BUSY));
             executor.unreserve("c1");
             assertThat(executor.start("c1", "pat", Duration.ofSeconds(5), null,
-                    t -> new AssistantReply("ok", List.of(), List.of(), "1-x")).result().get(5, TimeUnit.SECONDS)
+                    t -> new AssistantReply("ok", List.of(), List.of(), "1-x", List.of())).result().get(5, TimeUnit.SECONDS)
                     .answer()).isEqualTo("ok");
         }
     }

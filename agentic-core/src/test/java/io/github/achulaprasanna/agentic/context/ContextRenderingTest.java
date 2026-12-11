@@ -29,7 +29,7 @@ class ContextRenderingTest {
         return new ConversationContext(request,
                 ZonedDateTime.of(2026, 12, 10, 23, 30, 0, 0, ZoneId.of("UTC")),
                 List.of(), Optional.of(new ConversationSummary("Apollo is RED.", 4)),
-                List.of(new EntityRegister.Entry("project", "30123", "Apollo", 4)), 4);
+                List.of(new EntityRegister.Entry("project", "30123", "Apollo", 4)), 4, 0, List.of());
     }
 
     @Test

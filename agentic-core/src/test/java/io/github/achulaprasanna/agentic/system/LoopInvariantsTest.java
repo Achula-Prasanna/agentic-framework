@@ -217,8 +217,9 @@ class LoopInvariantsTest {
 
     @Test
     void aSummaryThatHangsDelaysTheNextTurnOnlyBriefly() {
+        // turn timeout 4s: a turn waits at most 1s for the previous summary
         start(Map.of("agentic.memory.recent-turns", "1", "agentic.memory.summary-model", "fast",
-                "agentic.memory.summary-wait", "300ms"));
+                "agentic.limits.timeout", "4s"));
         model("fast").summaries(ScriptedChatModel.failure("hang"));
         for (int i = 1; i <= 2; i++) {
             model("default").plan(done("answer " + i));

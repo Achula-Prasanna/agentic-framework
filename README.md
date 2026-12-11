@@ -101,7 +101,7 @@ In a host application:
 - **Failures**: a turn that fails ends with `TurnFailedException` and leaves nothing in the conversation, which stays
   usable. Its `reason()` tells the host how to word it: `MODEL_UNAVAILABLE` (the model or AI proxy failed, timed
   out or rate-limited), `MODEL_REFUSED` (a content filter), `INVALID_MODEL_OUTPUT` (the supervisor's plan stayed
-  invalid after `agentic.limits.plan-repairs` repairs), `INTERNAL` (a bug; logged with the stack trace). Retries and
+  invalid after one repair), `INTERNAL` (a bug; logged with the stack trace). Retries and
   rate limits are the AI proxy's job, not the framework's.
 - **Thread context**: the framework runs chats on its own threads. To carry request-bound state (security
   context, MDC, tenant) to agents and tools, register a Spring `TaskDecorator` bean named `agenticTaskDecorator`.

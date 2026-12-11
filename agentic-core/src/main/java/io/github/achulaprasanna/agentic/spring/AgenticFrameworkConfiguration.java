@@ -58,6 +58,7 @@ import java.util.Set;
 import org.springframework.beans.factory.ListableBeanFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.PropertySource;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.Resource;
@@ -76,7 +77,6 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.models.location      = classpath:/models.yaml
  * agentic.limits.max-iterations = 6
  * agentic.limits.timeout        = 120s     (per turn; a longer turn is cancelled)
- * agentic.limits.plan-repairs   = 1        (an invalid supervisor plan is sent back this often, then the turn fails)
  * agentic.execution.max-concurrent-turns          = 32
  * agentic.execution.max-concurrent-turns-per-user = 3
  * agentic.execution.max-concurrent-summaries      = 2
@@ -88,7 +88,6 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.memory.planner-max-tokens = 2000
  * agentic.memory.summary-model  = default
  * agentic.memory.idle-timeout   = 2h       (0 = keep until AgenticAssistant.endConversation)
- * agentic.memory.summary-wait   = 10s      (how long a turn waits for the previous turn's summary)
  * agentic.tools.max-result-tokens = 2000
  * agentic.tools.max-calls        = 5
  * agentic.tools.scan-beans       = true     (false: only the framework's tools and ToolSource beans)
@@ -109,42 +108,13 @@ import org.springframework.core.task.TaskDecorator;
  */
 @Configuration(proxyBeanMethods = false)
 @PropertySource(value = "classpath:agentic.properties", ignoreResourceNotFound = true)
+@Import(AgenticSettingsConfiguration.class)
 public class AgenticFrameworkConfiguration {
 
     /** Bean name of the optional {@link TaskDecorator} applied to every task the framework runs on its own threads. */
     public static final String TASK_DECORATOR = "agenticTaskDecorator";
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AgenticFrameworkConfiguration.class);
-
-    @Bean
-    public AgenticLimits agenticLimits(Environment env) {
-        AgenticLimits d = AgenticLimits.DEFAULTS;
-        return new AgenticLimits(
-                env.getProperty("agentic.limits.max-iterations", Integer.class, d.maxIterations()),
-                parseDuration(env.getProperty("agentic.limits.timeout"), d.timeout()),
-                env.getProperty("agentic.limits.plan-repairs", Integer.class, d.planRepairs()));
-    }
-
-    @Bean
-    public MemorySettings agenticMemorySettings(Environment env) {
-        MemorySettings d = MemorySettings.DEFAULTS;
-        if (env.containsProperty("agentic.memory.max-messages")) {
-            LOG.warn("agentic.memory.max-messages is no longer used: the planner memory is a token window"
-                    + " (agentic.memory.planner-max-tokens)");
-        }
-        return new MemorySettings(
-                env.getProperty("agentic.memory.recent-turns", Integer.class, d.recentTurns()),
-                env.getProperty("agentic.memory.summary-max-tokens", Integer.class, d.summaryMaxTokens()),
-                env.getProperty("agentic.memory.planner-max-tokens", Integer.class, d.plannerMaxTokens()),
-                env.containsProperty("agentic.memory.idle-timeout")
-                        ? ModelProfiles.duration(env.getProperty("agentic.memory.idle-timeout"),
-                                "agentic.memory.idle-timeout")
-                        : d.idleTimeout(),
-                env.containsProperty("agentic.memory.summary-wait")
-                        ? ModelProfiles.duration(env.getProperty("agentic.memory.summary-wait"),
-                                "agentic.memory.summary-wait")
-                        : d.summaryWait());
-    }
 
     /**
      * The framework's clock and token counter, as one framework-typed bean (see {@link AgenticRuntime}). o200k (GPT-4o's
@@ -262,15 +232,6 @@ public class AgenticFrameworkConfiguration {
                 agenticRuntime.tokenCountEstimator());
     }
 
-    @Bean
-    public ToolSettings agenticToolSettings(Environment env) {
-        ToolSettings d = ToolSettings.DEFAULTS;
-        return new ToolSettings(
-                env.getProperty("agentic.tools.max-result-tokens", Integer.class, d.maxResultTokens()),
-                env.getProperty("agentic.tools.max-calls", Integer.class, d.maxToolCalls()));
-    }
-
-
     /**
      * Every tool agents may select: the framework's own tools, {@code @Tool} methods of Spring beans (unless
      * {@code agentic.tools.scan-beans=false}), plus any {@link ToolSource} beans the host registers.
@@ -292,14 +253,6 @@ public class AgenticFrameworkConfiguration {
         return new ToolCatalog(sources);
     }
 
-    @Bean
-    public EnvelopeSettings agenticEnvelopeSettings(Environment env) {
-        EnvelopeSettings d = EnvelopeSettings.DEFAULTS;
-        return new EnvelopeSettings(
-                env.getProperty("agentic.envelope.max-tokens", Integer.class, d.maxTokens()),
-                env.getProperty("agentic.envelope.repair-retries", Integer.class, d.repairRetries()));
-    }
-
     /** Pending actions (human in the loop); in memory until Phase 4 adds persistent stores. */
     @Bean
     public PendingActionStore agenticPendingActionStore() {
@@ -310,15 +263,6 @@ public class AgenticFrameworkConfiguration {
     @Bean
     public AuditStore agenticAuditStore() {
         return new InMemoryAuditStore();
-    }
-
-    @Bean
-    public ActionSettings agenticActionSettings(Environment env) {
-        ActionSettings d = ActionSettings.DEFAULTS;
-        String ttl = env.getProperty("agentic.actions.ttl");
-        return new ActionSettings(
-                ttl == null ? d.ttl() : ModelProfiles.duration(ttl, "agentic.actions.ttl"),
-                env.getProperty("agentic.actions.context-actions", Integer.class, d.contextActions()));
     }
 
     /**
@@ -431,18 +375,6 @@ public class AgenticFrameworkConfiguration {
                 agenticActionService);
     }
 
-    /** Limits on concurrent turns (rejected at once when reached) and background summaries. */
-    @Bean
-    public ExecutionSettings agenticExecutionSettings(Environment env) {
-        ExecutionSettings d = ExecutionSettings.DEFAULTS;
-        return new ExecutionSettings(
-                env.getProperty("agentic.execution.max-concurrent-turns", Integer.class, d.maxConcurrentTurns()),
-                env.getProperty("agentic.execution.max-concurrent-turns-per-user", Integer.class,
-                        d.maxConcurrentTurnsPerUser()),
-                env.getProperty("agentic.execution.max-concurrent-summaries", Integer.class,
-                        d.maxConcurrentSummaries()));
-    }
-
     /**
      * The host's {@link TaskDecorator} for the framework's threads: the bean named {@value #TASK_DECORATOR}, if any.
      * Looked up by name so a host's other decorators (e.g. for {@code @Async}) are never picked up by accident.
@@ -461,10 +393,5 @@ public class AgenticFrameworkConfiguration {
         beanFactory.getBeansOfType(ModelProvider.class).values().forEach(p -> byClass.putIfAbsent(p.getClass(), p));
         ServiceLoader.load(ModelProvider.class, classLoader).forEach(p -> byClass.putIfAbsent(p.getClass(), p));
         return new ArrayList<>(byClass.values());
-    }
-
-    private static Duration parseDuration(String value, Duration fallback) {
-        Duration d = ModelProfiles.duration(value, "agentic.limits.timeout");
-        return d == null ? fallback : d;
     }
 }

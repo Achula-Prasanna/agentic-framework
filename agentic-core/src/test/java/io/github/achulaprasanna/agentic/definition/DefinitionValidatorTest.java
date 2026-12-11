@@ -13,16 +13,16 @@ class DefinitionValidatorTest {
     private static final Set<String> HANDLERS = Set.of("echoBean");
 
     private static AgentDefinition sup(String file) {
-        return new AgentDefinition("sup", AgentType.SUPERVISOR, null, "default", null, null, "route", file);
+        return AgentDefinition.builder("sup", AgentType.SUPERVISOR, file).model("default").systemPrompt("route").build();
     }
 
     private static AgentDefinition spec(String id, String file) {
-        return new AgentDefinition(id, AgentType.SPECIALIST, "does " + id, "default", null, null, "prompt", file);
+        return AgentDefinition.builder(id, AgentType.SPECIALIST, file).description("does " + id).model("default").systemPrompt("prompt").build();
     }
 
     @Test
     void validSetPasses() {
-        var custom = new AgentDefinition("echo", AgentType.CUSTOM, "echo", null, null, "echoBean", "", "echo.md");
+        var custom = AgentDefinition.builder("echo", AgentType.CUSTOM, "echo.md").description("echo").handler("echoBean").systemPrompt("").build();
         assertThatCode(() -> DefinitionValidator.validate(
                         List.of(sup("sup.md"), spec("a", "a.md"), custom), PROFILES, HANDLERS))
                 .doesNotThrowAnyException();
@@ -30,10 +30,10 @@ class DefinitionValidatorTest {
 
     @Test
     void reportsEveryProblemWithItsFile() {
-        var noId = new AgentDefinition(null, AgentType.SPECIALIST, "d", "default", null, null, "p", "noid.md");
-        var noDesc = new AgentDefinition("x", AgentType.SPECIALIST, null, "default", null, null, "p", "nodesc.md");
-        var badModel = new AgentDefinition("y", AgentType.SPECIALIST, "d", "gpt-9", null, null, "p", "badmodel.md");
-        var noPrompt = new AgentDefinition("z", AgentType.SPECIALIST, "d", "default", null, null, "", "noprompt.md");
+        var noId = AgentDefinition.builder(null, AgentType.SPECIALIST, "noid.md").description("d").model("default").systemPrompt("p").build();
+        var noDesc = AgentDefinition.builder("x", AgentType.SPECIALIST, "nodesc.md").model("default").systemPrompt("p").build();
+        var badModel = AgentDefinition.builder("y", AgentType.SPECIALIST, "badmodel.md").description("d").model("gpt-9").systemPrompt("p").build();
+        var noPrompt = AgentDefinition.builder("z", AgentType.SPECIALIST, "noprompt.md").description("d").model("default").systemPrompt("").build();
 
         assertThatThrownBy(() -> DefinitionValidator.validate(
                         List.of(sup("sup.md"), noId, noDesc, badModel, noPrompt), PROFILES, HANDLERS))
@@ -69,8 +69,8 @@ class DefinitionValidatorTest {
 
     @Test
     void customAgentNeedsAnExistingHandlerBean() {
-        var noHandler = new AgentDefinition("c1", AgentType.CUSTOM, "d", null, null, null, "", "c1.md");
-        var unknown = new AgentDefinition("c2", AgentType.CUSTOM, "d", null, null, "nope", "", "c2.md");
+        var noHandler = AgentDefinition.builder("c1", AgentType.CUSTOM, "c1.md").description("d").systemPrompt("").build();
+        var unknown = AgentDefinition.builder("c2", AgentType.CUSTOM, "c2.md").description("d").handler("nope").systemPrompt("").build();
         assertThatThrownBy(() -> DefinitionValidator.validate(
                         List.of(sup("s.md"), noHandler, unknown), PROFILES, HANDLERS))
                 .hasMessageContaining("c1.md: custom agent needs 'handler: <beanName>'")
@@ -79,14 +79,14 @@ class DefinitionValidatorTest {
 
     @Test
     void handlerOnlyAllowedForCustom() {
-        var withHandler = new AgentDefinition("a", AgentType.SPECIALIST, "d", "default", null, "x", "p", "a.md");
+        var withHandler = AgentDefinition.builder("a", AgentType.SPECIALIST, "a.md").description("d").model("default").handler("x").systemPrompt("p").build();
         assertThatThrownBy(() -> DefinitionValidator.validate(List.of(sup("s.md"), withHandler), PROFILES, HANDLERS))
                 .hasMessageContaining("a.md: 'handler' is only allowed for type: custom");
     }
 
     @Test
     void leftoverTemplateBracesAreRejected() {
-        var braces = new AgentDefinition("a", AgentType.SPECIALIST, "d", "default", null, null, "hi {{name}}", "a.md");
+        var braces = AgentDefinition.builder("a", AgentType.SPECIALIST, "a.md").description("d").model("default").systemPrompt("hi {{name}}").build();
         assertThatThrownBy(() -> DefinitionValidator.validate(List.of(sup("s.md"), braces), PROFILES, HANDLERS))
                 .hasMessageContaining("a.md: system prompt contains '{{'");
     }
@@ -100,14 +100,10 @@ class DefinitionValidatorTest {
 
     @Test
     void onlySpecialistsMayHaveDomainsOrLimits() {
-        var supervisor = new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "p", "sup.md",
-                List.of("project"), null);
-        var custom = new AgentDefinition("echo", AgentType.CUSTOM, "e", null, null, "echoBean", "", "echo.md",
-                null, 3);
-        var specialist = new AgentDefinition("a", AgentType.SPECIALIST, "a", "default", null, null, "p", "a.md",
-                List.of("project"), 3);
-        var limitsWithoutDomains = new AgentDefinition("b", AgentType.SPECIALIST, "b", "default", null, null, "p",
-                "b.md", null, 3);
+        var supervisor = AgentDefinition.builder("sup", AgentType.SUPERVISOR, "sup.md").description("s").model("default").systemPrompt("p").domains(List.of("project")).build();
+        var custom = AgentDefinition.builder("echo", AgentType.CUSTOM, "echo.md").description("e").handler("echoBean").systemPrompt("").maxToolCalls(3).build();
+        var specialist = AgentDefinition.builder("a", AgentType.SPECIALIST, "a.md").description("a").model("default").systemPrompt("p").domains(List.of("project")).maxToolCalls(3).build();
+        var limitsWithoutDomains = AgentDefinition.builder("b", AgentType.SPECIALIST, "b.md").description("b").model("default").systemPrompt("p").maxToolCalls(3).build();
 
         assertThatThrownBy(() -> DefinitionValidator.validate(
                         List.of(supervisor, custom, specialist, limitsWithoutDomains), PROFILES, HANDLERS))
@@ -121,10 +117,8 @@ class DefinitionValidatorTest {
 
     @Test
     void skillsMustExistAndBelongToSpecialists() {
-        var specialist = new AgentDefinition("a", AgentType.SPECIALIST, "a", "default", null, null, "p", "a.md",
-                null, null, List.of("known", "unknown"));
-        var supervisor = new AgentDefinition("sup", AgentType.SUPERVISOR, "s", "default", null, null, "p", "sup.md",
-                null, null, List.of("known"));
+        var specialist = AgentDefinition.builder("a", AgentType.SPECIALIST, "a.md").description("a").model("default").systemPrompt("p").skills(List.of("known", "unknown")).build();
+        var supervisor = AgentDefinition.builder("sup", AgentType.SUPERVISOR, "sup.md").description("s").model("default").systemPrompt("p").skills(List.of("known")).build();
 
         assertThatThrownBy(() -> DefinitionValidator.validate(List.of(supervisor, specialist), PROFILES, HANDLERS,
                         Set.of("known")))

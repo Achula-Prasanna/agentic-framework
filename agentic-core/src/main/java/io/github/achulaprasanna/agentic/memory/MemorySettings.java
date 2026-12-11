@@ -11,26 +11,12 @@ import java.time.Duration;
  * @param idleTimeout      a conversation without a turn for this long is released from memory
  *                         ({@code agentic.memory.idle-timeout}); {@link Duration#ZERO} keeps conversations until
  *                         {@code AgenticAssistant.endConversation} is called
- * @param summaryWait      how long a turn waits for the previous turn's summary update before going on with the
- *                         previous summary ({@code agentic.memory.summary-wait}); a slow summary model never eats
- *                         the turn's own time
  */
-public record MemorySettings(
-        int recentTurns, int summaryMaxTokens, int plannerMaxTokens, Duration idleTimeout, Duration summaryWait) {
+public record MemorySettings(int recentTurns, int summaryMaxTokens, int plannerMaxTokens, Duration idleTimeout) {
 
     public static final Duration DEFAULT_IDLE_TIMEOUT = Duration.ofHours(2);
-    public static final Duration DEFAULT_SUMMARY_WAIT = Duration.ofSeconds(10);
-    public static final MemorySettings DEFAULTS =
-            new MemorySettings(6, 400, 2000, DEFAULT_IDLE_TIMEOUT, DEFAULT_SUMMARY_WAIT);
+    public static final MemorySettings DEFAULTS = new MemorySettings(6, 400, 2000, DEFAULT_IDLE_TIMEOUT);
 
-    public MemorySettings(int recentTurns, int summaryMaxTokens, int plannerMaxTokens, Duration idleTimeout) {
-        this(recentTurns, summaryMaxTokens, plannerMaxTokens, idleTimeout, DEFAULT_SUMMARY_WAIT);
-    }
-
-    /** With the default idle timeout. */
-    public MemorySettings(int recentTurns, int summaryMaxTokens, int plannerMaxTokens) {
-        this(recentTurns, summaryMaxTokens, plannerMaxTokens, DEFAULT_IDLE_TIMEOUT);
-    }
 
     public MemorySettings {
         if (recentTurns < 1) {
@@ -41,9 +27,6 @@ public record MemorySettings(
         }
         if (plannerMaxTokens < 200) {
             throw new IllegalArgumentException("agentic.memory.planner-max-tokens must be >= 200");
-        }
-        if (summaryWait == null || summaryWait.isNegative()) {
-            throw new IllegalArgumentException("agentic.memory.summary-wait must be >= 0");
         }
         if (idleTimeout == null || idleTimeout.isNegative()) {
             throw new IllegalArgumentException("agentic.memory.idle-timeout must be >= 0 (0 = never)");

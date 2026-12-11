@@ -28,7 +28,7 @@ import org.slf4j.LoggerFactory;
  * whole turn when a planning reply can't be parsed, names an unknown agent or has no agent name, and returns an empty
  * answer when {@code done} has no response; it has no repair or guardrail hook for its own planner. Here every
  * planning reply is parsed exactly as LangChain4j parses it ({@link JsonParsingUtils#extractAndParseJson}) and checked;
- * a bad one is sent back to the model with what was wrong ({@code plan-repair} prompt), up to {@code repairs} times.
+ * a bad one is sent back to the model once with what was wrong ({@code plan-repair} prompt).
  * If it stays bad, {@link InvalidModelOutputException} ends the turn. The model decides the plan; this only checks
  * its shape.
  */
@@ -39,13 +39,13 @@ final class PlanCheckingChatModel implements ChatModel {
     private final ChatModel delegate;
     private final Set<String> agents;
     private final String repairTemplate;
-    private final int repairs;
+    /** One repair: a model that can't fix its plan when told exactly what is wrong rarely does on a second try. */
+    static final int REPAIRS = 1;
 
-    PlanCheckingChatModel(ChatModel delegate, Set<String> agents, String repairTemplate, int repairs) {
+    PlanCheckingChatModel(ChatModel delegate, Set<String> agents, String repairTemplate) {
         this.delegate = delegate;
         this.agents = Set.copyOf(agents);
         this.repairTemplate = repairTemplate;
-        this.repairs = repairs;
     }
 
     @Override
@@ -57,8 +57,8 @@ final class PlanCheckingChatModel implements ChatModel {
             if (problem.isEmpty()) {
                 return response;
             }
-            if (attempt >= repairs) {
-                throw new InvalidModelOutputException("the supervisor's plan stayed invalid after " + repairs
+            if (attempt >= REPAIRS) {
+                throw new InvalidModelOutputException("the supervisor's plan stayed invalid after " + REPAIRS
                         + " repair(s): " + problem.get());
             }
             LOG.warn("Supervisor plan rejected ({}); asking the model again", problem.get());

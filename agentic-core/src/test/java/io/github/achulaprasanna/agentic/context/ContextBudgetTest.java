@@ -44,7 +44,7 @@ class ContextBudgetTest {
     private static ConversationContext full() {
         return new ConversationContext(TestUsers.request("c1"),
                 ZonedDateTime.of(2026, 12, 10, 9, 0, 0, 0, ZoneId.of("UTC")),
-                TURNS, Optional.of(SUMMARY), ENTITIES, 9);
+                TURNS, Optional.of(SUMMARY), ENTITIES, 9, 0, List.of());
     }
 
     private String trimmedTo(ConversationContext expected, int summaryMaxTokens) {

@@ -39,18 +39,6 @@ public record ModelProfile(
         Objects.requireNonNull(provider, "provider");
     }
 
-    /** A profile without structured output. */
-    public ModelProfile(
-            String name,
-            String provider,
-            String modelName,
-            String baseUrl,
-            Double temperature,
-            Duration timeout,
-            String apiKeyEnv,
-            String apiKey) {
-        this(name, provider, modelName, baseUrl, temperature, timeout, apiKeyEnv, apiKey, false, null, null);
-    }
 
     @Override
     public String toString() {

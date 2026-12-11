@@ -50,23 +50,6 @@ public record AgentDefinition(
         domains = domains == null ? List.of() : domains.stream().map(ToolMetadata::domain).distinct().toList();
     }
 
-    /** A definition without version information. */
-    public AgentDefinition(
-            String id,
-            AgentType type,
-            String description,
-            String model,
-            String outputKey,
-            String handler,
-            String systemPrompt,
-            String origin,
-            List<String> domains,
-            Integer maxToolCalls,
-            List<String> skills) {
-        this(id, type, description, model, outputKey, handler, systemPrompt, origin, domains, maxToolCalls, skills,
-                null, null, false);
-    }
-
     public AgentDefinition withContentHash(String hash) {
         return new AgentDefinition(id, type, description, model, outputKey, handler, systemPrompt, origin, domains,
                 maxToolCalls, skills, version, hash, toolSearch);
@@ -77,32 +60,86 @@ public record AgentDefinition(
         return !domains.isEmpty();
     }
 
-    /** A definition without skills. */
-    public AgentDefinition(
-            String id,
-            AgentType type,
-            String description,
-            String model,
-            String outputKey,
-            String handler,
-            String systemPrompt,
-            String origin,
-            List<String> domains,
-            Integer maxToolCalls) {
-        this(id, type, description, model, outputKey, handler, systemPrompt, origin, domains, maxToolCalls, null);
+    /** A definition built field by field (tests, hosts building definitions in code); unset fields are empty. */
+    public static Builder builder(String id, AgentType type, String origin) {
+        return new Builder(id, type, origin);
     }
 
-    /** A definition without domains or limits (the Phase 1 fields only). */
-    public AgentDefinition(
-            String id,
-            AgentType type,
-            String description,
-            String model,
-            String outputKey,
-            String handler,
-            String systemPrompt,
-            String origin) {
-        this(id, type, description, model, outputKey, handler, systemPrompt, origin, null, null, null);
+    public static final class Builder {
+        private final String id;
+        private final AgentType type;
+        private final String origin;
+        private String description;
+        private String model;
+        private String outputKey;
+        private String handler;
+        private String systemPrompt;
+        private List<String> domains;
+        private Integer maxToolCalls;
+        private List<String> skills;
+        private String version;
+        private boolean toolSearch;
+
+        private Builder(String id, AgentType type, String origin) {
+            this.id = id;
+            this.type = type;
+            this.origin = origin;
+        }
+
+        public Builder description(String description) {
+            this.description = description;
+            return this;
+        }
+
+        public Builder model(String model) {
+            this.model = model;
+            return this;
+        }
+
+        public Builder outputKey(String outputKey) {
+            this.outputKey = outputKey;
+            return this;
+        }
+
+        public Builder handler(String handler) {
+            this.handler = handler;
+            return this;
+        }
+
+        public Builder systemPrompt(String systemPrompt) {
+            this.systemPrompt = systemPrompt;
+            return this;
+        }
+
+        public Builder domains(List<String> domains) {
+            this.domains = domains;
+            return this;
+        }
+
+        public Builder maxToolCalls(Integer maxToolCalls) {
+            this.maxToolCalls = maxToolCalls;
+            return this;
+        }
+
+        public Builder skills(List<String> skills) {
+            this.skills = skills;
+            return this;
+        }
+
+        public Builder version(String version) {
+            this.version = version;
+            return this;
+        }
+
+        public Builder toolSearch(boolean toolSearch) {
+            this.toolSearch = toolSearch;
+            return this;
+        }
+
+        public AgentDefinition build() {
+            return new AgentDefinition(id, type, description, model, outputKey, handler, systemPrompt, origin, domains,
+                    maxToolCalls, skills, version, null, toolSearch);
+        }
     }
 
     public boolean isSupervisor() {

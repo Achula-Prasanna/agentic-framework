@@ -43,7 +43,7 @@ class InterruptedModelCallTest {
 
             ChatModel model = new OpenAiCompatibleModelProvider().create(new ModelProfile("slow",
                     "openai-compatible", "slow-model", "http://127.0.0.1:" + server.getLocalPort() + "/v1", null,
-                    Duration.ofSeconds(60), null, null));
+                    Duration.ofSeconds(60), null, null, false, null, null));
             AtomicReference<Throwable> outcome = new AtomicReference<>();
             CountDownLatch callEnded = new CountDownLatch(1);
             Thread caller = new Thread(() -> {

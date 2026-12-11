@@ -58,8 +58,16 @@ public final class BudgetCheck {
 
     private BudgetCheck() {}
 
-    /** @throws DefinitionException listing every agent that doesn't fit */
-    public static void check(List<AgentDefinition> definitions, Inputs in) {
+    /**
+     * Checks every agent against its profile's window. A window overrun is a worst-case <em>estimate</em>, so it is
+     * logged as a warning and returned; a reply cap below the envelope cap is a certain misconfiguration (every full
+     * envelope would be cut off) and fails.
+     *
+     * @return the warnings (agents that may not fit), also logged
+     * @throws DefinitionException if a specialist's reply cap is below the envelope cap
+     */
+    public static List<String> check(List<AgentDefinition> definitions, Inputs in) {
+        List<String> warnings = new ArrayList<>();
         List<String> problems = new ArrayList<>();
         TreeSet<String> unchecked = new TreeSet<>();
         for (AgentDefinition d : definitions) {
@@ -74,7 +82,7 @@ public final class BudgetCheck {
             Map<String, Integer> parts = d.isSupervisor() ? supervisor(d, definitions, in) : specialist(d, in);
             int total = parts.values().stream().mapToInt(Integer::intValue).sum();
             if (total > profile.contextWindow()) {
-                problems.add(d.origin() + ": needs up to ~" + total + " tokens but model profile '" + d.model()
+                warnings.add(d.origin() + ": may need up to ~" + total + " tokens but model profile '" + d.model()
                         + "' has contextWindow " + profile.contextWindow() + " (" + describe(parts) + "). "
                         + (d.isSupervisor()
                                 ? "Lower agentic.context.max-tokens or agentic.memory.planner-max-tokens, or use a"
@@ -96,9 +104,11 @@ public final class BudgetCheck {
             LOG.info("Model profiles {} declare no contextWindow: agent budgets are not checked against them",
                     unchecked);
         }
+        warnings.forEach(w -> LOG.warn("Context budget: {}", w));
         if (!problems.isEmpty()) {
             throw new DefinitionException(problems);
         }
+        return List.copyOf(warnings);
     }
 
     static Map<String, Integer> supervisor(AgentDefinition sup, List<AgentDefinition> definitions, Inputs in) {

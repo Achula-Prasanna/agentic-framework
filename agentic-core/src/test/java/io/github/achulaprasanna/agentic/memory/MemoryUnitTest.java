@@ -70,7 +70,7 @@ class MemoryUnitTest {
                 return ChatResponse.builder().aiMessage(AiMessage.from("Apollo (30123) is RED (turn 1).")).build();
             }
         };
-        var summarizer = new ConversationSummarizer(model, new MemorySettings(2, 400, 2000),
+        var summarizer = new ConversationSummarizer(model, new MemorySettings(2, 400, 2000, MemorySettings.DEFAULT_IDLE_TIMEOUT),
                 new OpenAiTokenCountEstimator("gpt-4o"));
         String template = "SUM {{summary}} | {{turns}} | max {{maxTokens}}";
         ConversationTranscript t = transcript("c1",

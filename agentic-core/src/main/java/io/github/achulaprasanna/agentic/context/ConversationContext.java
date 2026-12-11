@@ -36,17 +36,6 @@ public record ConversationContext(
         actions = actions == null ? List.of() : List.copyOf(actions);
     }
 
-    public ConversationContext(RequestContext request, ZonedDateTime now, List<Turn> recentTurns,
-            Optional<ConversationSummary> summary, List<EntityRegister.Entry> entities, int totalTurns,
-            int omittedTurns) {
-        this(request, now, recentTurns, summary, entities, totalTurns, omittedTurns, List.of());
-    }
-
-    public ConversationContext(RequestContext request, ZonedDateTime now, List<Turn> recentTurns,
-            Optional<ConversationSummary> summary, List<EntityRegister.Entry> entities, int totalTurns) {
-        this(request, now, recentTurns, summary, entities, totalTurns, 0, List.of());
-    }
-
     ConversationContext withRecentTurns(List<Turn> turns, int omitted) {
         return new ConversationContext(request, now, turns, summary, entities, totalTurns, omitted, actions);
     }
