@@ -78,4 +78,21 @@ public class ProjectTools {
     private static RuntimeException projectNotFound(String id) {
         return notFound("No project with id '" + id + "'. Use abc_search_projects to find a project's id by name.");
     }
+
+    @Tool(name = "abc_update_task_progress", value = """
+            Sets a project task's percent complete (100 completes it). Allowed for the task's assignee and the \
+            project manager. Changes data: calling it only proposes the change; it is applied after the user \
+            confirms.""", metadata = """
+            {"domainHint": "project", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true}""")
+    public String updateTaskProgress(
+            @P("the project id, e.g. '30123'") String projectId,
+            @P("the task id, e.g. 'T-3012305'") String taskId,
+            @P("the new percent complete, 0 to 100") Integer percentComplete,
+            AgenticScope scope) {
+        if (percentComplete == null) {
+            throw ToolSupport.invalid("'percentComplete' is required");
+        }
+        return json(gateway.updateTaskProgress(user(scope), required("projectId", projectId),
+                required("taskId", taskId), percentComplete));
+    }
 }

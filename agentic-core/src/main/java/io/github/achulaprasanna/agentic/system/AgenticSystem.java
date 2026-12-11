@@ -15,7 +15,7 @@ import java.util.List;
  * @param recorder    the listener collecting invoked agent names
  * @param toolBinding which tools each specialist's selection matched when the system was built
  * @param skills      the skills this graph was built with
- * @param summaryPrompt the conversation-summary prompt loaded with this graph
+ * @param prompts     the framework's prompt templates loaded with this graph
  * @param version     {@code <sequence>-<hash>}: the reload count and a hash of everything loaded (definitions,
  *                    resolved prompts, skills), reported with every reply
  */
@@ -26,17 +26,17 @@ public record AgenticSystem(
         InvocationRecorder recorder,
         ToolBindingReport toolBinding,
         SkillLibrary skills,
-        String summaryPrompt,
+        FrameworkPrompts prompts,
         String version) {
 
     public AgenticSystem {
         subAgents = List.copyOf(subAgents);
     }
 
-    /** The same graph with its skills, summary prompt and version, set by {@link AgenticSystemFactory}. */
-    public AgenticSystem with(SkillLibrary skillLibrary, String summary, String graphVersion) {
-        return new AgenticSystem(supervisor, definition, subAgents, recorder, toolBinding, skillLibrary, summary,
-                graphVersion);
+    /** The same graph with its skills, framework prompts and version, set by {@link AgenticSystemFactory}. */
+    public AgenticSystem with(SkillLibrary skillLibrary, FrameworkPrompts frameworkPrompts, String graphVersion) {
+        return new AgenticSystem(supervisor, definition, subAgents, recorder, toolBinding, skillLibrary,
+                frameworkPrompts, graphVersion);
     }
 
     /** Sub-agent names as LangChain4j registered them (read back from the built supervisor, not from our list). */

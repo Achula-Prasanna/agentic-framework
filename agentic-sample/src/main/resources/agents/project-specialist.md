@@ -6,7 +6,7 @@ description: >
   and project issues or risks. Not for time sheets or hours worked, budgets or costs, or resource
   capacity and allocation.
 model: fast
-skills: [abc-response-style, project-health-rules]
+skills: [abc-response-style, project-health-rules, write-actions]
 domains: [project]
 outputKey: projectAnswer
 ---

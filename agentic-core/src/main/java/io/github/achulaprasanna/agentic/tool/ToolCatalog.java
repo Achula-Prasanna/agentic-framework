@@ -23,8 +23,9 @@ import org.slf4j.LoggerFactory;
  * <ul>
  *   <li>Tool names must be valid for every LLM API ({@code [a-zA-Z0-9_-]{1,64}}) and unique across sources.</li>
  *   <li>Framework metadata must be well-formed ({@link ToolMetadata}).</li>
- *   <li>Tools without {@code readOnlyHint: true} are left out until Phase 5 (confirmed write actions), with a
- *       warning.</li>
+ *   <li>Tools without {@code readOnlyHint: true} change data. Agents can only propose them; their real executors
+ *       are kept here and released only to the holder of the {@link WriteCapability}, which executes confirmed
+ *       actions.</li>
  * </ul>
  * The first two fail startup, naming the tool and its source.
  */
@@ -35,7 +36,10 @@ public class ToolCatalog {
     static final Pattern NAME = Pattern.compile("[a-zA-Z0-9_-]{1,64}");
 
     private final Map<String, CatalogTool> tools;
-    private final List<String> notReadOnlyTools;
+    private final List<String> writeTools;
+    /** Real executors of tools that change data; only the {@link WriteCapability} holder gets them. */
+    private final Map<String, ToolExecutor> writeExecutors = new java.util.HashMap<>();
+    private WriteCapability writeCapability;
 
     public ToolCatalog(List<? extends ToolSource> sources) {
         List<String> problems = new ArrayList<>();
@@ -59,8 +63,10 @@ public class ToolCatalog {
                     continue;
                 }
                 if (!metadata.readOnly()) {
+                    // the real executor stays here; the catalog's entry can only refuse to run
+                    writeExecutors.put(name, e.getValue());
+                    tool = new CatalogTool(spec, refusing(name), source.name(), metadata);
                     excluded.add(name);
-                    continue;
                 }
                 byName.put(name, tool);
             }
@@ -69,12 +75,12 @@ public class ToolCatalog {
             throw new DefinitionException(problems);
         }
         if (!excluded.isEmpty()) {
-            LOG.warn("Tools {} are not available to agents: they don't declare {}=true, and tools that change data"
-                    + " need user confirmation, which arrives in Phase 5. Declare {}=true on tools that only read.",
+            LOG.info("Tools {} change data (no {}=true): agents can only propose them, and they run after the user"
+                    + " confirms. Declare {}=true on tools that only read.",
                     excluded, ToolMetadata.READ_ONLY_HINT, ToolMetadata.READ_ONLY_HINT);
         }
         this.tools = java.util.Collections.unmodifiableMap(byName);
-        this.notReadOnlyTools = List.copyOf(excluded);
+        this.writeTools = List.copyOf(excluded);
         LOG.info("Tool catalog: {} tool(s) {}", tools.size(), byName.keySet());
     }
 
@@ -92,8 +98,46 @@ public class ToolCatalog {
                 .toList();
     }
 
-    /** Tools left out because they don't declare {@code readOnlyHint: true}. */
-    public List<String> notReadOnlyTools() {
-        return notReadOnlyTools;
+    /** Tools that change data (no {@code readOnlyHint: true}): proposed by agents, executed after confirmation. */
+    public List<String> writeTools() {
+        return writeTools;
+    }
+
+    /**
+     * Issues the one {@link WriteCapability} of this catalog. Called once, at startup, by the component that executes
+     * confirmed actions.
+     *
+     * @throws IllegalStateException on a second call
+     */
+    public synchronized WriteCapability grantWriteCapability() {
+        if (writeCapability != null) {
+            throw new IllegalStateException("the write capability of this tool catalog was already granted");
+        }
+        writeCapability = new WriteCapability(this);
+        return writeCapability;
+    }
+
+    /**
+     * The real executor of a tool that changes data, for the holder of the write capability only.
+     *
+     * @throws IllegalArgumentException if it isn't a write tool of this catalog
+     * @throws SecurityException        if the capability wasn't issued by this catalog
+     */
+    public ToolExecutor writeExecutor(String toolName, WriteCapability capability) {
+        if (capability == null || !capability.issuedBy(this) || capability != writeCapability) {
+            throw new SecurityException("executing a tool that changes data needs this catalog's write capability");
+        }
+        ToolExecutor executor = writeExecutors.get(toolName);
+        if (executor == null) {
+            throw new IllegalArgumentException("'" + toolName + "' is not a tool that changes data");
+        }
+        return executor;
+    }
+
+    private static ToolExecutor refusing(String toolName) {
+        return (request, memoryId) -> {
+            throw new IllegalStateException("tool '" + toolName + "' changes data and runs only through a confirmed"
+                    + " action");
+        };
     }
 }

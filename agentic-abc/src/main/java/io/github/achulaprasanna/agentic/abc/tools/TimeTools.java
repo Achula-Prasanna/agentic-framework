@@ -68,4 +68,29 @@ public class TimeTools {
                         pageRequest(limit, cursor)),
                 "Everyone has submitted a time sheet for that week.");
     }
+
+    @Tool(name = "abc_add_timesheet_line", value = """
+            Adds hours for a task to one of the current user's draft time sheets. Changes data: calling it only \
+            proposes the change; it is applied after the user confirms.""", metadata = """
+            {"domainHint": "timesheet", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}""")
+    public String addTimesheetLine(
+            @P("the time sheet id, e.g. '50002'; it must be the user's own draft") String timesheetId,
+            @P("the project id, e.g. '30123'") String projectId,
+            @P("the task name, e.g. 'Data migration'") String taskName,
+            @P("hours to add, more than 0 and at most 24") Double hours,
+            AgenticScope scope) {
+        if (hours == null) {
+            throw ToolSupport.invalid("'hours' is required");
+        }
+        return json(gateway.addTimesheetLine(user(scope), required("timesheetId", timesheetId),
+                required("projectId", projectId), required("taskName", taskName), hours));
+    }
+
+    @Tool(name = "abc_submit_timesheet", value = """
+            Submits one of the current user's draft time sheets for approval. Changes data: calling it only proposes \
+            the change; it is applied after the user confirms.""", metadata = """
+            {"domainHint": "timesheet", "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true}""")
+    public String submitTimesheet(@P("the time sheet id, e.g. '50002'") String timesheetId, AgenticScope scope) {
+        return json(gateway.submitTimesheet(user(scope), required("timesheetId", timesheetId)));
+    }
 }

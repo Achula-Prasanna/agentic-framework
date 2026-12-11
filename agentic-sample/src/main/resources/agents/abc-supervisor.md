@@ -29,6 +29,9 @@ How to decide (choose exactly one per step):
    - "cannot_handle": the task went to the wrong specialist. Call the specialist that fits, if there is one.
    - "needs_info": return "done" with a "response" that asks the user the specialist's question.
    - "error": tell the user that part could not be answered; do not guess it.
+   - "needs_confirmation": a specialist proposed a change, and nothing has changed yet. Return "done" with a
+     "response" that states exactly what is proposed and asks the user to confirm or cancel it with the buttons
+     shown with your answer. Never say it is done.
    Never present "assumptions" as facts: if the answer rests on one, say so (for example the period assumed).
 
 6. When you have what you need, return "done". The "response" argument is shown to the user VERBATIM as the
@@ -57,6 +60,14 @@ ABC items discussed so far (most recent first):
 
 Recent turns (oldest first, the newest last):
 {{context: recentTurns}}
+
+Changes proposed in this conversation and what became of them (newest first):
+{{context: pendingActions}}
+
+A proposed change is applied only when the user presses its Confirm button; you cannot apply or confirm it, and
+neither can a specialist. If the user writes "yes", "do it" or similar while a change waits, tell them to press
+Confirm. If they ask for something else, answer that; the proposal stays open until it is confirmed, cancelled,
+replaced by a new proposal or expires.
 
 If the user refers to something from earlier in the conversation that is not in these blocks, call the
 conversation-history agent before answering; never guess what was said.

@@ -39,7 +39,7 @@ class AbcToolsTest {
     }
 
     @Test
-    void allTenToolsAreCataloguedAsReadToolsWithTheirDomain() {
+    void allToolsAreCataloguedWithTheirDomainAndOnlyTheThreeWriteToolsChangeData() {
         StaticListableBeanFactory beans = new StaticListableBeanFactory();
         beans.addBean("projectTools", projects);
         beans.addBean("timeTools", time);
@@ -59,8 +59,13 @@ class AbcToolsTest {
                 Map.entry("abc_search_resources", Set.of("resource")),
                 // one tool, two domains: both the resource and the project agent see it
                 Map.entry("abc_get_resource_allocation", Set.of("resource", "project")),
-                Map.entry("abc_get_overallocated_resources", Set.of("resource")));
-        assertThat(catalog.tools()).allSatisfy(t -> {
+                Map.entry("abc_get_overallocated_resources", Set.of("resource")),
+                Map.entry("abc_add_timesheet_line", Set.of("timesheet")),
+                Map.entry("abc_submit_timesheet", Set.of("timesheet")),
+                Map.entry("abc_update_task_progress", Set.of("project")));
+        assertThat(catalog.writeTools()).containsExactlyInAnyOrder("abc_add_timesheet_line", "abc_submit_timesheet",
+                "abc_update_task_progress");
+        assertThat(catalog.tools()).filteredOn(t -> !t.changesData()).hasSize(10).allSatisfy(t -> {
             assertThat(t.metadata().readOnly()).isTrue();
             // the scope is injected by LangChain4j, never an argument the model fills in
             assertThat(t.specification().parameters().properties()).doesNotContainKey("scope");

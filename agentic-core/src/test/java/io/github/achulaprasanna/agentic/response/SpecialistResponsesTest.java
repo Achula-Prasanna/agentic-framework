@@ -45,7 +45,7 @@ class SpecialistResponsesTest {
                 {"status": "done", "answer": " ", "entities": [{"type": "project"}], "confidence": "sure"}""")
                 .problems())
                 .containsExactly(
-                        "'status' must be one of [complete, needs_info, cannot_handle, error], was 'done'",
+                        "'status' must be one of [complete, needs_info, needs_confirmation, cannot_handle, error], was 'done'",
                         "'answer' is required",
                         "every entry in 'entities' needs 'type' and 'id'",
                         "'confidence' must be high, medium or low, was 'sure'");

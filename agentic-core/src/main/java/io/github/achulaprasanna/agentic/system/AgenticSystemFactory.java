@@ -9,9 +9,7 @@ import io.github.achulaprasanna.agentic.memory.MemorySettings;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.response.EnvelopeSettings;
 import io.github.achulaprasanna.agentic.skill.SkillLibrary;
-import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
-import io.github.achulaprasanna.agentic.tool.ToolCatalog;
-import io.github.achulaprasanna.agentic.tool.ToolSettings;
+import io.github.achulaprasanna.agentic.tool.ToolRuntime;
 import dev.langchain4j.model.TokenCountEstimator;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -34,11 +32,11 @@ public class AgenticSystemFactory {
     /** Prompt files the framework itself needs, read on each build so edits are picked up by a reload. */
     public static final String SPECIALIST_CONTEXT_PROMPT = "specialist-context";
     public static final String SUMMARY_PROMPT = "conversation-summary";
+    public static final String ACTION_OUTCOME_PROMPT = "action-outcome";
 
     /** What does not change on reload. */
     public record Settings(
             AgenticLimits limits,
-            ToolSettings toolSettings,
             EnvelopeSettings envelope,
             MemorySettings memory,
             int contextMaxTokens) {}
@@ -46,9 +44,8 @@ public class AgenticSystemFactory {
     private final DefinitionSource definitions;
     private final Supplier<SkillLibrary> skills;
     private final Supplier<Map<String, CustomAgent>> customAgents;
-    private final Supplier<List<ToolAccessPolicy>> toolAccessPolicies;
     private final ModelRegistry models;
-    private final ToolCatalog tools;
+    private final ToolRuntime tools;
     private final SupervisorContextRenderer renderer;
     private final TokenCountEstimator estimator;
     private final Clock clock;
@@ -58,21 +55,18 @@ public class AgenticSystemFactory {
             DefinitionSource definitions,
             Supplier<SkillLibrary> skills,
             Supplier<Map<String, CustomAgent>> customAgents,
-            Supplier<List<ToolAccessPolicy>> toolAccessPolicies,
             ModelRegistry models,
-            ToolCatalog tools,
+            ToolRuntime tools,
             SupervisorContextRenderer renderer,
-            TokenCountEstimator estimator,
             Clock clock,
             Settings settings) {
         this.definitions = definitions;
         this.skills = skills;
         this.customAgents = customAgents;
-        this.toolAccessPolicies = toolAccessPolicies;
         this.models = models;
         this.tools = tools;
         this.renderer = renderer;
-        this.estimator = estimator;
+        this.estimator = tools.estimator();
         this.clock = clock;
         this.settings = settings;
     }
@@ -92,7 +86,8 @@ public class AgenticSystemFactory {
         }
         String specialistContext = prompt(SPECIALIST_CONTEXT_PROMPT);
         String summaryPrompt = prompt(SUMMARY_PROMPT);
-        BudgetCheck.check(defs, new BudgetCheck.Inputs(models, tools, settings.toolSettings(), skillLibrary,
+        String actionOutcomePrompt = prompt(ACTION_OUTCOME_PROMPT);
+        BudgetCheck.check(defs, new BudgetCheck.Inputs(models, tools.catalog(), tools.settings(), skillLibrary,
                 settings.envelope(), settings.contextMaxTokens(), settings.memory().plannerMaxTokens(),
                 specialistContext, estimator));
         AgenticSystem system = new AgenticSystemBuilder(
@@ -100,16 +95,14 @@ public class AgenticSystemFactory {
                         agents,
                         settings.limits(),
                         tools,
-                        settings.toolSettings(),
-                        estimator,
                         skillLibrary,
                         settings.envelope(),
                         settings.memory(),
-                        new SpecialistContext(specialistContext, clock),
-                        toolAccessPolicies.get())
+                        new SpecialistContext(specialistContext, clock))
                 .build(defs);
-        return system.with(skillLibrary, summaryPrompt,
-                sequence + "-" + fingerprint(defs, skillLibrary, specialistContext, summaryPrompt));
+        return system.with(skillLibrary, new FrameworkPrompts(summaryPrompt, actionOutcomePrompt),
+                sequence + "-" + fingerprint(defs, skillLibrary, specialistContext, summaryPrompt,
+                        actionOutcomePrompt));
     }
 
     /** The source's prompt file, else the framework default ({@code META-INF/agentic/prompts/<name>.md}). */

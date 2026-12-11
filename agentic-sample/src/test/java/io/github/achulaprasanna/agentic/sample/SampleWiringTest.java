@@ -32,8 +32,8 @@ class SampleWiringTest {
                     .allSatisfy(d -> assertThat(d.systemPrompt()).contains("NEVER make up data"));
             // every specialist gets the abc_ tools of its domain, and every tool has an agent
             var binding = system.toolBinding();
-            assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(5); // incl. resource allocation
-            assertThat(binding.toolsByAgent().get("time-specialist")).hasSize(3);
+            assertThat(binding.toolsByAgent().get("project-specialist")).hasSize(6); // incl. resource allocation, task progress
+            assertThat(binding.toolsByAgent().get("time-specialist")).hasSize(5); // 3 reads, 2 writes
             assertThat(binding.toolsByAgent().get("resource-specialist")).hasSize(3);
             assertThat(binding.toolsByAgent().get("conversation-history"))
                     .containsExactly("conversation_get_turns", "conversation_search");
@@ -42,13 +42,15 @@ class SampleWiringTest {
             // skills: loaded with their descriptions, listed per specialist, preamble appended
             var skills = system.skills();
             assertThat(skills.names())
-                    .containsExactlyInAnyOrder("abc-response-style", "project-health-rules", "timesheet-policies");
+                    .containsExactlyInAnyOrder("abc-response-style", "project-health-rules", "timesheet-policies",
+                            "write-actions");
             assertThat(skills.forAgent(List.copyOf(skills.names())).formatAvailableSkills())
                     .contains("lists and tables, dates and periods")
                     .contains("whether a time sheet was submitted or approved");
             assertThat(system.subAgents()).filteredOn(d -> d.id().equals("project-specialist")).singleElement()
                     .satisfies(d -> {
-                        assertThat(d.skills()).containsExactly("abc-response-style", "project-health-rules");
+                        assertThat(d.skills()).containsExactly("abc-response-style", "project-health-rules",
+                                "write-actions");
                         assertThat(d.systemPrompt()).contains("activate_skill");
                     });
 

@@ -36,8 +36,8 @@ class AgentToolProviderTest {
 
     private ToolProviderResult provide(int maxToolCalls) {
         // result cap 200 tokens: the report tool's ~350-token result is over it, the project tool's is not
-        return new AgentToolProvider("gamma", catalog, projectTools, new ToolSettings(200, 5), maxToolCalls,
-                        new OpenAiTokenCountEstimator("gpt-4o"))
+        return new AgentToolProvider("gamma", ToolRuntime.readOnly(catalog, new ToolSettings(200, 5),
+                        new OpenAiTokenCountEstimator("gpt-4o")), projectTools, maxToolCalls)
                 .provideTools(new ToolProviderRequest("m1", UserMessage.from("hi")));
     }
 
@@ -130,8 +130,9 @@ class AgentToolProviderTest {
     }
 
     private List<String> offered(ToolProviderRequest request, ToolAccessPolicy... policies) {
-        return new AgentToolProvider("gamma", catalog, projectTools, new ToolSettings(2000, 5), 5,
-                        new OpenAiTokenCountEstimator("gpt-4o"), List.of(policies))
+        ToolRuntime runtime = new ToolRuntime(catalog, new ToolSettings(2000, 5),
+                new OpenAiTokenCountEstimator("gpt-4o"), () -> List.of(policies), WriteProposals.NONE);
+        return new AgentToolProvider("gamma", runtime, projectTools, 5)
                 .provideTools(request).tools().keySet().stream().map(ToolSpecification::name).toList();
     }
 

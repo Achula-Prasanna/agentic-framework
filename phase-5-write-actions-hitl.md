@@ -13,6 +13,13 @@ Read `CLAUDE.md`, `ARCHITECTURE.md` and the existing code first.
 > - The SSE event and HTTP endpoints (5.2) arrive with Phase 3b; until then confirmation and
 >   cancellation are Java API calls (`AgenticAssistant`), used by tests and the console demo.
 
+> **As built (2026-12-11, in memory).** See ARCHITECTURE §15. LangChain4j's suspension pauses only between
+> agents and freezes the conversation, so the pause is at the conversation level: the turn ends with the proposal,
+> the decision is a separate `confirmAction`/`cancelAction` call, the chat is never blocked, and typed "yes" never
+> confirms. Acceptance criteria 1, 2, 4, 5 (the action ends `STALE`; the user asks again for a fresh proposal), 6 and
+> 7 are covered by `AbcActionsTest`, `ActionServiceTest` and `ToolCatalogTest` with mock write tools. Criterion 3
+> (restart) and the endpoints/SSE wait for Phases 4 and 3b; Step 0 waits for the ABC integration.
+
 ## Goal
 Let agents *propose* changes to ABC. They execute only after the user explicitly confirms
 in the UI. Runs pause while waiting and resume afterwards, even across a restart.

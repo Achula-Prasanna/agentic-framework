@@ -21,6 +21,23 @@ public interface ProjectGateway {
     Optional<ProjectHealth> getProjectHealth(UserContext user, String projectId);
 
     /**
+     * Sets a task's percent complete. Changes data: agents only propose it; it runs after the user confirms. Allowed
+     * for the task's assignee and the project's manager.
+     *
+     * @throws io.github.achulaprasanna.agentic.tool.ToolFailure {@code not_found}, {@code not_allowed} or
+     *     {@code invalid_argument}
+     */
+    ProjectTask updateTaskProgress(UserContext user, String projectId, String taskId, int percentComplete);
+
+    /**
+     * Checks, without changing anything, that the user may update this task's progress (the rules of
+     * {@link #updateTaskProgress}), so a proposal can be refused up front.
+     *
+     * @throws io.github.achulaprasanna.agentic.tool.ToolFailure as the write would
+     */
+    void checkCanUpdateProgress(UserContext user, String projectId, String taskId);
+
+    /**
      * @param text   matched against project name and id, case-insensitive; {@code null} for all
      * @param status exact project status (e.g. {@code ACTIVE}); {@code null} for all
      */
@@ -49,7 +66,8 @@ public interface ProjectGateway {
             String assigneeName,
             LocalDate startDate,
             LocalDate finishDate,
-            int percentComplete) {}
+            int percentComplete,
+            int version) {}
 
     /** Health indicators: {@code GREEN}, {@code AMBER} or {@code RED}. */
     record ProjectHealth(

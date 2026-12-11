@@ -46,13 +46,13 @@ public class TestTools {
     }
 
     @Tool(name = "abc_delete_project", value = "Deletes a project.", metadata = """
-            {"domainHint": "project", "readOnlyHint": false, "destructiveHint": true}""")
+            {"domainHint": "admin", "readOnlyHint": false, "destructiveHint": true}""")
     public String deleteProject(@P("the project id") String projectId) {
         throw new AssertionError("tools that are not read-only must never be exposed in Phase 2");
     }
 
     @Tool(name = "abc_lookup_code", value = "Looks up a code. Declares no readOnlyHint.", metadata = """
-            {"domainHint": "project"}""")
+            {"domainHint": "admin"}""")
     public String lookupCode(@P("code") String code) {
         throw new AssertionError("tools without readOnlyHint are treated as not read-only");
     }

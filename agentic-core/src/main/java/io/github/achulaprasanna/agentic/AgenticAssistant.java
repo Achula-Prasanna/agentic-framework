@@ -1,5 +1,9 @@
 package io.github.achulaprasanna.agentic;
 
+import dev.langchain4j.model.input.PromptTemplate;
+import io.github.achulaprasanna.agentic.action.ActionNotOpenException;
+import io.github.achulaprasanna.agentic.action.ActionService;
+import io.github.achulaprasanna.agentic.action.PendingAction;
 import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.context.ConversationContext;
 import io.github.achulaprasanna.agentic.context.RequestContext;
@@ -29,6 +33,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -54,6 +59,10 @@ import org.springframework.core.task.TaskDecorator;
  * <p>A host that keeps request-bound state in thread locals (security context, logging MDC, tenant) provides a Spring
  * {@link TaskDecorator}: it is applied to every task, on the caller's thread, exactly like Spring's {@code @Async}.
  *
+ * <p>Tools that change data are never executed by the model: calling one proposes the change
+ * ({@link PendingAction}, in {@link AssistantReply#proposedActions()}), and it runs only after the user confirms it with
+ * {@link #confirmAction} ({@link #cancelAction} declines it). The chat is never blocked by an open proposal.
+ *
  * <p>Conversations are released from memory by {@link #endConversation} or after {@code agentic.memory.idle-timeout}
  * without a turn.
  */
@@ -69,6 +78,9 @@ public class AgenticAssistant implements AutoCloseable {
     private final Clock clock;
     private final Duration idleTimeout;
     private final TurnExecutor executor;
+    private final ActionService actions;
+    /** Actions proposed during the conversation's running turn (one turn per conversation at a time). */
+    private final Map<String, List<PendingAction>> turnProposals = new ConcurrentHashMap<>();
     /** Releases idle conversations; {@code null} when the idle timeout is 0. */
     private final ScheduledExecutorService sweeper;
     /** When each conversation last had a turn, for idle eviction. */
@@ -85,7 +97,8 @@ public class AgenticAssistant implements AutoCloseable {
             Clock clock,
             Duration idleTimeout,
             TaskDecorator taskDecorator,
-            ExecutionSettings execution) {
+            ExecutionSettings execution,
+            ActionService actions) {
         this.systems = systems;
         this.limits = limits;
         this.transcript = transcript;
@@ -94,6 +107,11 @@ public class AgenticAssistant implements AutoCloseable {
         this.clock = clock;
         this.idleTimeout = idleTimeout;
         this.executor = new TurnExecutor(execution, taskDecorator, clock);
+        this.actions = actions;
+        actions.onProposal((conversationId, action) -> {
+            turnProposals.computeIfAbsent(conversationId, k -> new CopyOnWriteArrayList<>()).add(action);
+            executor.actionProposed(conversationId, action);
+        });
         if (idleTimeout.isZero()) {
             this.sweeper = null;
         } else {
@@ -174,6 +192,7 @@ public class AgenticAssistant implements AutoCloseable {
         String supervisorContext = contextBudget.render(
                 system.definition().systemPrompt(), conversationContext(context, turns));
         system.recorder().reset(conversationId);
+        turnProposals.remove(conversationId);
         CurrentAgent.reset();
         String answer;
         try {
@@ -185,17 +204,69 @@ public class AgenticAssistant implements AutoCloseable {
             CurrentAgent.reset();
         }
         List<SpecialistResult> results = system.recorder().drainResults(conversationId);
+        List<PendingAction> proposed = turnProposals.remove(conversationId);
         AssistantReply reply = new AssistantReply(userFacing(answer, results), system.recorder().drain(conversationId),
-                results, system.version());
+                results, system.version(), proposed);
         if (!turn.commit()) {
             // cancelled or timed out while the supervisor was answering: record nothing
             throw new TurnCancelledException(TurnCancelledException.Reason.CANCELLED, "cancelled");
         }
         transcript.append(conversationId, new Turn(turns.size() + 1, clock.instant(), userMessage,
                 reply.answer(), reply.invokedAgents(), reply.specialistResults()));
-        scheduleSummary(conversationId, system.summaryPrompt());
+        scheduleSummary(conversationId, system.prompts().conversationSummary());
         lastActivity.put(conversationId, clock.instant());
         return reply;
+    }
+
+    /**
+     * The user confirmed a proposed change (the confirmation card's button). Recorded at once, exactly once; then a
+     * turn executes it (permission and data version re-checked, run once as the user, never retried) and the
+     * supervisor tells the user the outcome.
+     *
+     * @throws ActionNotOpenException if the action is unknown here, someone else's, expired or already decided (a
+     *     second click); nothing runs
+     * @throws TurnRejectedException  if the conversation is busy or a limit is reached; the action stays open
+     */
+    public TurnHandle confirmAction(RequestContext context, String actionId, TurnListener listener) {
+        PendingAction confirmed = actions.decide(actionId, context, ActionService.Decision.CONFIRM);
+        try {
+            return executor.start(context.conversationId(), context.user().userId(), limits.timeout(), listener,
+                    turn -> {
+                        PendingAction done = actions.execute(confirmed.id(), context);
+                        return runTurn(turn, context, outcomeMessage(done, "confirmed"));
+                    });
+        } catch (TurnRejectedException e) {
+            actions.reopen(confirmed.id());
+            throw e;
+        }
+    }
+
+    /**
+     * The user cancelled a proposed change. Recorded at once; then a turn lets the supervisor acknowledge it.
+     *
+     * @throws ActionNotOpenException if the action is unknown here, someone else's, expired or already decided
+     * @throws TurnRejectedException  if the acknowledging turn can't start (the cancellation stands; the supervisor
+     *     sees it in its context on the next turn)
+     */
+    public TurnHandle cancelAction(RequestContext context, String actionId, TurnListener listener) {
+        PendingAction cancelled = actions.decide(actionId, context, ActionService.Decision.CANCEL);
+        return executor.start(context.conversationId(), context.user().userId(), limits.timeout(), listener,
+                turn -> runTurn(turn, context, outcomeMessage(cancelled, "cancelled")));
+    }
+
+    /** The conversation's latest proposed changes, newest first (e.g. to show open confirmation cards again). */
+    public List<PendingAction> actions(String conversationId) {
+        return actions.recent(conversationId, Integer.MAX_VALUE);
+    }
+
+    /** What the supervisor is told after a decision: the {@code action-outcome} prompt file, filled with data. */
+    private String outcomeMessage(PendingAction action, String decision) {
+        return PromptTemplate.from(systems.current().prompts().actionOutcome()).apply(Map.of(
+                        "summary", action.summary(),
+                        "decision", decision,
+                        "status", action.status().name(),
+                        "outcome", action.outcome() == null ? "" : action.outcome()))
+                .text();
     }
 
     /**
@@ -272,6 +343,8 @@ public class AgenticAssistant implements AutoCloseable {
         system.supervisor().evictChatMemory(conversationId);
         system.recorder().reset(conversationId);
         transcript.release(conversationId);
+        actions.release(conversationId);
+        turnProposals.remove(conversationId);
         lastActivity.remove(conversationId);
     }
 
@@ -286,7 +359,9 @@ public class AgenticAssistant implements AutoCloseable {
                 recent,
                 summary,
                 EntityRegister.of(turns),
-                turns.size());
+                turns.size(),
+                0,
+                actions.recent(context.conversationId(), actions.settings().contextActions()));
     }
 
     /** After the answer: fold turns that left the verbatim window into the summary, off the user's path. */

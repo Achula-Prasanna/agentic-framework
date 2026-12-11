@@ -199,6 +199,16 @@ public final class TurnExecutor implements AutoCloseable {
         }
     }
 
+    /** Forwards a proposed action to the turn running in the conversation, if any. */
+    public void actionProposed(String conversationId, io.github.achulaprasanna.agentic.action.PendingAction action) {
+        activeTurn(conversationId).ifPresent(turn -> {
+            Running state = runningTurns.get(turn);
+            if (state != null) {
+                notify(state, l -> l.actionProposed(turn, action));
+            }
+        });
+    }
+
     /** The turn running in the conversation, if any. */
     public synchronized Optional<TurnHandle> activeTurn(String conversationId) {
         return busyConversations.get(conversationId) instanceof TurnHandle t ? Optional.of(t) : Optional.empty();

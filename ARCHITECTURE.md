@@ -424,10 +424,10 @@ annotations under their own names (`readOnlyHint`, `destructiveHint`, `idempoten
 | Key | Meaning | Missing |
 |---|---|---|
 | `domainHint` | the domain, or list of domains, the tool belongs to (`project`, `resource`, …; case-insensitive). Not an MCP standard annotation: an MCP server puts it in `_meta`. | the tool reaches no agent (startup warning) |
-| `readOnlyHint` | MCP's standard hint. Only `true` is admitted until confirmed write actions exist (Phase 5). | not read-only, as in the MCP specification: left out (startup warning) |
+| `readOnlyHint` | MCP's standard hint. `true`: the agent calls it directly. Anything else: it changes data, and the agent's call only proposes it (§15). | not read-only, as in the MCP specification: changes data |
 
-`destructiveHint`, `idempotentHint` and `openWorldHint` pass through unused (Phase 5 can use `destructiveHint` for
-how strongly to confirm). Every result is capped by `agentic.tools.max-result-tokens`; there is no per-tool cap.
+`destructiveHint`, `idempotentHint` and `openWorldHint` pass through unused (a UI may use `destructiveHint` to style
+the confirmation card). Every result is capped by `agentic.tools.max-result-tokens`; there is no per-tool cap.
 
 ### 9.2 Agents declare the domains they serve
 
@@ -632,4 +632,63 @@ thread with no limits or cancellation, so `TurnExecutor` provides them around it
   `agenticTaskDecorator` wraps every turn and summary task.
 - Tested in `TurnExecutionTest` (limits, busy conversation, cancel, timeout, events, `endConversation`, 25 concurrent
   turns against a limit of 10: 10 run, 15 rejected at once, never more than 10 at a time) and `TurnExecutorTest`.
+
+## 15. Write actions with human confirmation (Phase 5)
+
+Agents never change data. A tool that changes data (no `readOnlyHint: true`) is offered to its agents like any
+other, but calling it **proposes** the change; it runs only after the user confirms it with a button, once, as that
+user, after permission and data version are checked again.
+
+### 15.1 Why not LangChain4j's human-in-the-loop (gap)
+
+LangChain4j 1.24.1-beta34 pauses an agentic system only *between agents*: an agent returns `SuspendedResponse`, the
+planner throws `AgenticSystemSuspendedException`, and resuming means `scope.completePendingResponse(id, value)` and a
+new root call. It does not fit:
+- a write is a *tool call inside* a specialist, not an agent boundary, so the specialist would have to be split or
+  the suspension faked;
+- `SupervisorPlanner.nextAction` re-suspends while a suspended response is incomplete, so the conversation is frozen
+  until the user answers. Users ask something else, come back later, or never answer;
+- the confirmation must not depend on the model: a typed "yes" is something the model interprets.
+
+So the pause is at the **conversation level**, not the agent level: the turn ends normally with the proposal in the
+reply, the chat stays usable, and the decision is a separate API call that starts a new turn. Decided 2026-12-11:
+confirmation only by a button (`confirmAction(actionId)`), never by typed text; one open proposal per conversation; a
+new proposal supersedes the open one; the chat is never blocked.
+
+### 15.2 Structure
+
+| Piece | Role |
+|---|---|
+| `ToolCatalog` | admits write tools, but their public executor refuses. The real executors are private and handed out only against the `WriteCapability`, issued **once** (`grantWriteCapability()`, a second call throws). |
+| `ActionService` (`WriteProposals`) | the only holder of the capability. `propose` validates the arguments against the tool's schema, describes the change, supersedes the open proposal, stores and audits it, and returns `{"status":"awaiting_confirmation","executed":false,…}` to the model. `decide` records confirm/cancel exactly once (compare-and-set). `execute` runs a confirmed action once. |
+| `ProposingToolExecutor` | what an agent gets for a write tool (`AgentToolProvider`); counts against `maxToolCalls` and calls `propose`. |
+| `PendingAction` / `ActionStatus` | the state machine: `PROPOSED` → `CONFIRMED` → `EXECUTING` → `EXECUTED` / `FAILED` / `DENIED` / `STALE`, or `PROPOSED` → `CANCELLED` / `EXPIRED` / `SUPERSEDED`. Expiry is applied lazily when read (no timer). |
+| `PendingActionStore`, `AuditStore` | SPIs, in memory for now (Phase 4 persists them). Every transition is an `AuditEvent` with the arguments and the outcome. |
+| `ActionPreconditions` | host SPI per tool: the human summary and entities for the card, the entity's rights checked **at proposal**, and a version token; `staleReason` compares it at execution. |
+| `AgenticAssistant` | `confirmAction` / `cancelAction` record the decision synchronously and start a turn: execute (for confirm), then the supervisor gets the `action-outcome` prompt, filled with data only. `actions(conversationId)` lists them for the UI. |
+
+Guarantees:
+- **No write without a confirmed action.** Nothing but `ActionService` can reach a write executor (tests:
+  `ToolCatalogTest`, `ActionServiceTest`).
+- **Exactly once.** Decide and execute are compare-and-set transitions; a double click gets
+  `ActionNotOpenException(ALREADY_DECIDED)`, a second `execute` throws. Writes are never retried; an interrupted write
+  is `FAILED` with "outcome unknown".
+- **As the user, rechecked.** The `ToolAccessPolicy` chain runs again at execution (`DENIED`), then
+  `staleReason` (`STALE`), then the tool runs with the confirming user's `RequestContext`. Only the proposer can
+  decide, only in the action's conversation, only before expiry.
+- **Busy conversation.** If the confirm turn can't start (`TurnRejectedException`), the decision is reverted to
+  `PROPOSED` so the user can press Confirm again. A cancellation stands either way.
+- **The model knows.** The `pendingActions` context block lists the conversation's latest actions and their state, so
+  the supervisor can answer "did it go through?" and tell a user who types "yes" to press Confirm.
+
+Behavior lives in files: the envelope prompt (`needs_confirmation`), the supervisor's rules, the `action-outcome`
+prompt and the sample `write-actions` skill. Settings: `agentic.actions.ttl` (30m), `agentic.actions.context-actions`
+(3). `AssistantReply.proposedActions` and `TurnListener.actionProposed` carry new proposals to the caller.
+
+### 15.3 Limitations
+- In memory: proposals and the audit trail are lost on restart (Phase 4).
+- No HTTP/SSE endpoints yet (Phase 3b); confirmation is a Java call.
+- One action per proposal; bulk and multi-action approvals are not built (the store and states allow them later).
+- The mock write tools (`abc_add_timesheet_line`, `abc_submit_timesheet`, `abc_update_task_progress`) stand in for
+  the real ABC write set, which needs the discovery STOP GATE.
 

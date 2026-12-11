@@ -16,6 +16,13 @@ import io.github.achulaprasanna.agentic.system.CustomAgent;
 import io.github.achulaprasanna.agentic.model.ModelProfiles;
 import io.github.achulaprasanna.agentic.model.ModelProvider;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
+import io.github.achulaprasanna.agentic.action.ActionPreconditions;
+import io.github.achulaprasanna.agentic.action.ActionService;
+import io.github.achulaprasanna.agentic.action.ActionSettings;
+import io.github.achulaprasanna.agentic.action.AuditStore;
+import io.github.achulaprasanna.agentic.action.InMemoryAuditStore;
+import io.github.achulaprasanna.agentic.action.InMemoryPendingActionStore;
+import io.github.achulaprasanna.agentic.action.PendingActionStore;
 import io.github.achulaprasanna.agentic.context.BuiltInContextContributors;
 import io.github.achulaprasanna.agentic.execution.ExecutionSettings;
 import io.github.achulaprasanna.agentic.context.ContextBudget;
@@ -33,6 +40,7 @@ import io.github.achulaprasanna.agentic.tool.BeanToolSource;
 import io.github.achulaprasanna.agentic.tool.ObjectToolSource;
 import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
+import io.github.achulaprasanna.agentic.tool.ToolRuntime;
 import io.github.achulaprasanna.agentic.tool.ToolSettings;
 import io.github.achulaprasanna.agentic.tool.ToolSource;
 import dev.langchain4j.model.openai.OpenAiTokenCountEstimator;
@@ -71,6 +79,8 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.execution.max-concurrent-turns          = 32
  * agentic.execution.max-concurrent-turns-per-user = 3
  * agentic.execution.max-concurrent-summaries      = 2
+ * agentic.actions.ttl            = 30m      (how long a proposed change can be confirmed)
+ * agentic.actions.context-actions = 3       (latest actions shown to the supervisor)
  * agentic.context.max-tokens    = 3000
  * agentic.memory.recent-turns   = 6
  * agentic.memory.summary-max-tokens = 400
@@ -283,6 +293,58 @@ public class AgenticFrameworkConfiguration {
                 env.getProperty("agentic.envelope.repair-retries", Integer.class, d.repairRetries()));
     }
 
+    /** Pending actions (human in the loop); in memory until Phase 4 adds persistent stores. */
+    @Bean
+    public PendingActionStore agenticPendingActionStore() {
+        return new InMemoryPendingActionStore();
+    }
+
+    /** The audit trail of actions; in memory (and logged) until Phase 4 adds persistent stores. */
+    @Bean
+    public AuditStore agenticAuditStore() {
+        return new InMemoryAuditStore();
+    }
+
+    @Bean
+    public ActionSettings agenticActionSettings(Environment env) {
+        ActionSettings d = ActionSettings.DEFAULTS;
+        String ttl = env.getProperty("agentic.actions.ttl");
+        return new ActionSettings(
+                ttl == null ? d.ttl() : ModelProfiles.duration(ttl, "agentic.actions.ttl"),
+                env.getProperty("agentic.actions.context-actions", Integer.class, d.contextActions()));
+    }
+
+    /**
+     * Human in the loop: tools that change data are proposed by agents and executed here, after the user confirms.
+     * The host's {@link ActionPreconditions} and {@link ToolAccessPolicy} beans are used.
+     */
+    @Bean
+    public ActionService agenticActionService(
+            ToolCatalog agenticToolCatalog,
+            PendingActionStore agenticPendingActionStore,
+            AuditStore agenticAuditStore,
+            ActionSettings agenticActionSettings,
+            AgenticRuntime agenticRuntime,
+            ListableBeanFactory beanFactory) {
+        return new ActionService(agenticToolCatalog, agenticPendingActionStore, agenticAuditStore,
+                () -> beanFactory.getBeanProvider(ActionPreconditions.class).orderedStream().toList(),
+                () -> beanFactory.getBeanProvider(ToolAccessPolicy.class).orderedStream().toList(),
+                agenticRuntime.clock(), agenticActionSettings);
+    }
+
+    /** Everything specialists' tools need at run time (see {@link ToolRuntime}). */
+    @Bean
+    public ToolRuntime agenticToolRuntime(
+            ToolCatalog agenticToolCatalog,
+            ToolSettings agenticToolSettings,
+            AgenticRuntime agenticRuntime,
+            ActionService agenticActionService,
+            ListableBeanFactory beanFactory) {
+        return new ToolRuntime(agenticToolCatalog, agenticToolSettings, agenticRuntime.tokenCountEstimator(),
+                () -> beanFactory.getBeanProvider(ToolAccessPolicy.class).orderedStream().toList(),
+                agenticActionService);
+    }
+
     /**
      * The current agent graph, rebuilt on reload. Skills come from {@code agentic.skills.location}, overridden by name
      * by {@code agentic.definitions.directory}/skills.
@@ -295,8 +357,7 @@ public class AgenticFrameworkConfiguration {
             ModelRegistry agenticModelRegistry,
             ListableBeanFactory beanFactory,
             AgenticLimits agenticLimits,
-            ToolCatalog agenticToolCatalog,
-            ToolSettings agenticToolSettings,
+            ToolRuntime agenticToolRuntime,
             AgenticRuntime agenticRuntime,
             EnvelopeSettings agenticEnvelopeSettings,
             MemorySettings agenticMemorySettings,
@@ -313,14 +374,12 @@ public class AgenticFrameworkConfiguration {
                 agentDefinitionSource,
                 () -> SkillLibrary.load(skillLocations, classLoader),
                 () -> beanFactory.getBeansOfType(CustomAgent.class),
-                () -> beanFactory.getBeanProvider(ToolAccessPolicy.class).orderedStream().toList(),
                 agenticModelRegistry,
-                agenticToolCatalog,
+                agenticToolRuntime,
                 agenticSupervisorContextRenderer,
-                agenticRuntime.tokenCountEstimator(),
                 agenticRuntime.clock(),
-                new AgenticSystemFactory.Settings(agenticLimits, agenticToolSettings, agenticEnvelopeSettings,
-                        agenticMemorySettings, agenticContextBudget.maxTokens()));
+                new AgenticSystemFactory.Settings(agenticLimits, agenticEnvelopeSettings, agenticMemorySettings,
+                        agenticContextBudget.maxTokens()));
         return new AgenticSystemHolder(factory);
     }
 
@@ -357,10 +416,12 @@ public class AgenticFrameworkConfiguration {
             MemorySettings agenticMemorySettings,
             AgenticRuntime agenticRuntime,
             ExecutionSettings agenticExecutionSettings,
+            ActionService agenticActionService,
             ListableBeanFactory beanFactory) {
         return new AgenticAssistant(agenticSystemHolder, agenticLimits, agenticConversationTranscript,
                 agenticContextBudget, agenticConversationSummarizer, agenticRuntime.clock(),
-                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory), agenticExecutionSettings);
+                agenticMemorySettings.idleTimeout(), taskDecorator(beanFactory), agenticExecutionSettings,
+                agenticActionService);
     }
 
     /** Limits on concurrent turns (rejected at once when reached) and background summaries. */

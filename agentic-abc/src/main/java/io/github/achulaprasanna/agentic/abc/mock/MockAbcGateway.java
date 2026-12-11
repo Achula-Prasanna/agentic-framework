@@ -1,6 +1,7 @@
 package io.github.achulaprasanna.agentic.abc.mock;
 
 import io.github.achulaprasanna.agentic.context.UserContext;
+import io.github.achulaprasanna.agentic.tool.ToolFailure;
 import io.github.achulaprasanna.agentic.abc.gateway.Page;
 import io.github.achulaprasanna.agentic.abc.gateway.PageRequest;
 import io.github.achulaprasanna.agentic.abc.gateway.ProjectGateway;
@@ -60,7 +61,7 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     // ---- projects ----
 
     @Override
-    public Page<ProjectSummary> searchProjects(UserContext user, ProjectQuery query, PageRequest page) {
+    public synchronized Page<ProjectSummary> searchProjects(UserContext user, ProjectQuery query, PageRequest page) {
         List<ProjectSummary> matches = projects.values().stream()
                 .filter(p -> contains(p.name(), query.text()) || contains(p.id(), query.text()))
                 .filter(p -> equalsIgnoreCase(p.status(), query.status()))
@@ -72,12 +73,12 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     }
 
     @Override
-    public Optional<Project> getProject(UserContext user, String projectId) {
+    public synchronized Optional<Project> getProject(UserContext user, String projectId) {
         return Optional.ofNullable(projects.get(projectId));
     }
 
     @Override
-    public Optional<Page<ProjectTask>> getProjectTasks(UserContext user, String projectId, String status,
+    public synchronized Optional<Page<ProjectTask>> getProjectTasks(UserContext user, String projectId, String status,
             PageRequest page) {
         List<ProjectTask> all = tasks.get(projectId);
         if (all == null) {
@@ -87,14 +88,14 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     }
 
     @Override
-    public Optional<ProjectHealth> getProjectHealth(UserContext user, String projectId) {
+    public synchronized Optional<ProjectHealth> getProjectHealth(UserContext user, String projectId) {
         return Optional.ofNullable(health.get(projectId));
     }
 
     // ---- time ----
 
     @Override
-    public Page<TimesheetSummary> searchTimesheets(UserContext user, TimesheetQuery query, PageRequest page) {
+    public synchronized Page<TimesheetSummary> searchTimesheets(UserContext user, TimesheetQuery query, PageRequest page) {
         String resourceId = query.resourceId() != null ? query.resourceId() : ownResourceId(user);
         List<TimesheetSummary> matches = timesheets.values().stream()
                 .filter(t -> t.resourceId().equals(resourceId))
@@ -109,12 +110,12 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     }
 
     @Override
-    public Optional<Timesheet> getTimesheet(UserContext user, String timesheetId) {
+    public synchronized Optional<Timesheet> getTimesheet(UserContext user, String timesheetId) {
         return Optional.ofNullable(timesheets.get(timesheetId));
     }
 
     @Override
-    public Page<MissingTimesheet> getMissingTimesheets(UserContext user, LocalDate weekStart, PageRequest page) {
+    public synchronized Page<MissingTimesheet> getMissingTimesheets(UserContext user, LocalDate weekStart, PageRequest page) {
         LocalDate monday = RelativeDates.monday(weekStart);
         List<MissingTimesheet> missing = new ArrayList<>();
         for (MockResource r : resources.values()) {
@@ -129,10 +130,105 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
         return Page.of(missing, page);
     }
 
+    @Override
+    public synchronized Timesheet addTimesheetLine(UserContext user, String timesheetId, String projectId,
+            String taskName, double hours) {
+        Timesheet t = ownDraft(user, timesheetId);
+        if (!projects.containsKey(projectId)) {
+            throw new ToolFailure("not_found", "No project with id '" + projectId + "'.");
+        }
+        if (hours <= 0 || hours > 24) {
+            throw new ToolFailure("invalid_argument", "hours must be more than 0 and at most 24");
+        }
+        if (taskName == null || taskName.isBlank()) {
+            throw new ToolFailure("invalid_argument", "taskName is required");
+        }
+        List<TimesheetLine> lines = new ArrayList<>(t.lines());
+        lines.add(new TimesheetLine(projectId, projectName(projectId), taskName.strip(), hours));
+        double total = lines.stream().mapToDouble(TimesheetLine::hours).sum();
+        Timesheet updated = new Timesheet(t.id(), t.resourceId(), t.resourceName(), t.periodStart(), t.periodEnd(),
+                t.status(), total, t.submittedOn(), t.approverName(), t.rejectionReason(), List.copyOf(lines),
+                t.version() + 1);
+        timesheets.put(t.id(), updated);
+        return updated;
+    }
+
+    @Override
+    public synchronized Timesheet submitTimesheet(UserContext user, String timesheetId) {
+        Timesheet t = ownDraft(user, timesheetId);
+        Timesheet updated = new Timesheet(t.id(), t.resourceId(), t.resourceName(), t.periodStart(), t.periodEnd(),
+                "SUBMITTED", t.totalHours(), today, t.approverName(), null, t.lines(), t.version() + 1);
+        timesheets.put(t.id(), updated);
+        return updated;
+    }
+
+    @Override
+    public synchronized void checkCanChange(UserContext user, String timesheetId) {
+        ownDraft(user, timesheetId);
+    }
+
+    private Timesheet ownDraft(UserContext user, String timesheetId) {
+        Timesheet t = timesheets.get(timesheetId);
+        if (t == null) {
+            throw new ToolFailure("not_found", "No time sheet with id '" + timesheetId + "'.");
+        }
+        if (!t.resourceId().equals(ownResourceId(user))) {
+            throw new ToolFailure("not_allowed", "Time sheet " + timesheetId + " is not yours.");
+        }
+        if (!"DRAFT".equals(t.status())) {
+            throw new ToolFailure("invalid_state", "Time sheet " + timesheetId + " is " + t.status()
+                    + "; only a draft can be changed.");
+        }
+        return t;
+    }
+
+    @Override
+    public synchronized ProjectTask updateTaskProgress(UserContext user, String projectId, String taskId,
+            int percentComplete) {
+        Project project = projects.get(projectId);
+        List<ProjectTask> projectTasks = tasks.get(projectId);
+        if (project == null || projectTasks == null) {
+            throw new ToolFailure("not_found", "No project with id '" + projectId + "'.");
+        }
+        if (percentComplete < 0 || percentComplete > 100) {
+            throw new ToolFailure("invalid_argument", "percentComplete must be between 0 and 100");
+        }
+        ProjectTask task = progressUpdatable(user, project, projectTasks, projectId, taskId);
+        String status = percentComplete == 100 ? "COMPLETED" : percentComplete > 0 ? "IN_PROGRESS" : "NOT_STARTED";
+        ProjectTask updated = new ProjectTask(task.id(), task.name(), status, task.assigneeName(), task.startDate(),
+                task.finishDate(), percentComplete, task.version() + 1);
+        tasks.put(projectId, projectTasks.stream().map(t -> t.id().equals(taskId) ? updated : t).toList());
+        return updated;
+    }
+
+    @Override
+    public synchronized void checkCanUpdateProgress(UserContext user, String projectId, String taskId) {
+        Project project = projects.get(projectId);
+        List<ProjectTask> projectTasks = tasks.get(projectId);
+        if (project == null || projectTasks == null) {
+            throw new ToolFailure("not_found", "No project with id '" + projectId + "'.");
+        }
+        progressUpdatable(user, project, projectTasks, projectId, taskId);
+    }
+
+    private ProjectTask progressUpdatable(UserContext user, Project project, List<ProjectTask> projectTasks,
+            String projectId, String taskId) {
+        ProjectTask task = projectTasks.stream().filter(t -> t.id().equals(taskId)).findFirst()
+                .orElseThrow(() -> new ToolFailure("not_found", "No task '" + taskId + "' in project " + projectId));
+        MockResource me = resources.get(ownResourceId(user));
+        boolean allowed = me != null
+                && (me.name().equals(task.assigneeName()) || me.id().equals(project.managerId()));
+        if (!allowed) {
+            throw new ToolFailure("not_allowed",
+                    "Only the task's assignee or the project manager can update task " + taskId + ".");
+        }
+        return task;
+    }
+
     // ---- resources ----
 
     @Override
-    public Page<ResourceSummary> searchResources(UserContext user, ResourceQuery query, PageRequest page) {
+    public synchronized Page<ResourceSummary> searchResources(UserContext user, ResourceQuery query, PageRequest page) {
         List<ResourceSummary> matches = resources.values().stream()
                 .filter(r -> contains(r.name(), query.text()) || contains(r.id(), query.text()))
                 .filter(r -> equalsIgnoreCase(r.role(), query.role()))
@@ -144,7 +240,7 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     }
 
     @Override
-    public Optional<ResourceAllocation> getResourceAllocation(UserContext user, String resourceId, YearMonth from,
+    public synchronized Optional<ResourceAllocation> getResourceAllocation(UserContext user, String resourceId, YearMonth from,
             YearMonth to) {
         MockResource r = resources.get(resourceId);
         if (r == null) {
@@ -158,7 +254,7 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
     }
 
     @Override
-    public Page<OverallocatedResource> getOverallocatedResources(UserContext user, YearMonth from, YearMonth to,
+    public synchronized Page<OverallocatedResource> getOverallocatedResources(UserContext user, YearMonth from, YearMonth to,
             PageRequest page) {
         List<OverallocatedResource> over = new ArrayList<>();
         for (YearMonth m = from; !m.isAfter(to); m = m.plusMonths(1)) {
@@ -233,7 +329,7 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
                 JsonNode t = ts.get(j);
                 projectTasks.add(new ProjectTask(text(t, "id"), text(t, "name"), text(t, "status"),
                         text(t, "assigneeName"), dates.date(text(t, "start")), dates.date(text(t, "finish")),
-                        t.path("percentComplete").asInt()));
+                        t.path("percentComplete").asInt(), 1));
             }
             tasks.put(id, List.copyOf(projectTasks));
         }
@@ -277,7 +373,7 @@ public class MockAbcGateway implements ProjectGateway, TimeGateway, ResourceGate
             double total = lines.stream().mapToDouble(TimesheetLine::hours).sum();
             timesheets.put(text(t, "id"), new Timesheet(text(t, "id"), r.id(), r.name(), start, start.plusDays(6),
                     text(t, "status"), total, dates.date(text(t, "submittedOn")), text(t, "approverName"),
-                    text(t, "rejectionReason"), List.copyOf(lines)));
+                    text(t, "rejectionReason"), List.copyOf(lines), 1));
         }
     }
 

@@ -3,6 +3,7 @@ package io.github.achulaprasanna.agentic.tool;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.service.tool.ToolExecutor;
 import io.github.achulaprasanna.agentic.definition.DefinitionException;
@@ -58,14 +59,38 @@ class ToolCatalogTest {
     }
 
     @Test
-    void onlyToolsWithReadOnlyHintTrueAreAdmitted() {
-        ToolCatalog catalog = new ToolCatalog(List.of(beans(new TestTools())));
+    void toolsWithoutReadOnlyHintTrueChangeDataAndCannotRunFromTheCatalog() {
+        TestTools tools = new TestTools();
+        ToolCatalog catalog = new ToolCatalog(List.of(beans(tools)));
 
-        assertThat(catalog.tools()).extracting(CatalogTool::name)
-                .containsExactlyInAnyOrder("abc_get_project", "abc_get_project_report", "abc_search_timesheets",
-                        "abc_untagged_lookup");
-        // readOnlyHint false (with destructiveHint) and a missing readOnlyHint are both left out
-        assertThat(catalog.notReadOnlyTools()).containsExactlyInAnyOrder("abc_delete_project", "abc_lookup_code");
+        // readOnlyHint false (with destructiveHint) and a missing readOnlyHint both count as changing data
+        assertThat(catalog.writeTools()).containsExactlyInAnyOrder("abc_delete_project", "abc_lookup_code");
+        CatalogTool delete = catalog.tools().stream().filter(t -> t.name().equals("abc_delete_project"))
+                .findFirst().orElseThrow();
+        assertThat(delete.changesData()).isTrue();
+        // whoever holds the catalog can't run it: its executor refuses
+        assertThatThrownBy(() -> delete.executor().execute(
+                        ToolExecutionRequest.builder().id("1").name("abc_delete_project")
+                                .arguments("{\"projectId\":\"1\"}").build(), null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("runs only through a confirmed action");
+    }
+
+    @Test
+    void theWriteCapabilityIsIssuedOnceAndIsTheOnlyWayToTheRealExecutor() {
+        ToolCatalog catalog = new ToolCatalog(List.of(beans(new TestTools())));
+        ToolCatalog other = new ToolCatalog(List.of(beans(new TestTools())));
+
+        WriteCapability capability = catalog.grantWriteCapability();
+
+        assertThatThrownBy(catalog::grantWriteCapability).isInstanceOf(IllegalStateException.class);
+        assertThat(catalog.writeExecutor("abc_delete_project", capability)).isNotNull();
+        assertThatThrownBy(() -> catalog.writeExecutor("abc_delete_project", null))
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> other.writeExecutor("abc_delete_project", capability))
+                .isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> catalog.writeExecutor("abc_get_project", capability))
+                .hasMessageContaining("is not a tool that changes data");
     }
 
     @Test

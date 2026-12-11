@@ -14,6 +14,8 @@ import java.util.List;
 @Description("The specialist's answer to the supervisor")
 public record SpecialistResponse(
         @Description("complete = answered; needs_info = a question for the user is needed (put it in answer); "
+                + "needs_confirmation = you proposed a change that waits for the user's confirmation (nothing is "
+                + "changed yet); "
                 + "cannot_handle = the task is not for this specialist (say why in answer); error = the data could "
                 + "not be retrieved")
                 String status,
@@ -62,7 +64,9 @@ public record SpecialistResponse(
         public static final String NEEDS_INFO = "needs_info";
         public static final String CANNOT_HANDLE = "cannot_handle";
         public static final String ERROR = "error";
-        public static final List<String> ALL = List.of(COMPLETE, NEEDS_INFO, CANNOT_HANDLE, ERROR);
+        /** A change was proposed (a tool that changes data was called) and waits for the user's confirmation. */
+        public static final String NEEDS_CONFIRMATION = "needs_confirmation";
+        public static final List<String> ALL = List.of(COMPLETE, NEEDS_INFO, NEEDS_CONFIRMATION, CANNOT_HANDLE, ERROR);
 
         private Status() {}
     }

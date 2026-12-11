@@ -244,8 +244,8 @@ limits:
   maxToolCalls: 5             # default agentic.tools.max-calls
 ```
 
-- Only tools with `readOnlyHint: true` are exposed; a missing hint counts as not read-only (as in the MCP
-  specification) and the tool is left out (warning). MCP's other hints pass through unused.
+- Tools with `readOnlyHint: true` run when the agent calls them. Any other tool changes data (a missing hint counts
+  as not read-only, as in the MCP specification): the agent's call only **proposes** it, see below.
 - An MCP server can't send `domainHint` as an annotation (LangChain4j keeps only the standard ones): put it in the
   tool's `_meta`, which LangChain4j copies into the same metadata.
 - Declare tool beans with their concrete type, or they are not found.
@@ -264,6 +264,25 @@ as `@Tool` beans, so they are not catalogued twice. The framework's own recall t
 **Per-caller access.** A `ToolAccessPolicy` bean narrows each specialist's tools to what the current caller may use,
 on every call (`permitted(agentId, selectedTools, requestContext)`). It can only remove tools, several policies
 apply in `@Order`, and it fails closed: no caller or a failing policy means no tools for that call.
+
+## Changes need the user's confirmation
+
+A call to a tool that changes data creates a `PendingAction` and tells the model "awaiting confirmation"; nothing is
+written. The reply carries it, and the UI shows a card with Confirm and Cancel:
+
+```java
+AssistantReply reply = assistant.chat(ctx, "Log 6 hours on the Apollo design task");
+PendingAction card = reply.proposedActions().get(0);   // summary, entities, expiresAt
+TurnHandle done = assistant.confirmAction(ctx, card.id(), listener);   // or cancelAction(...)
+done.result().get().answer();   // "Done: 6 h added to time sheet 50002."
+```
+
+- Only the proposer can decide, only once (`ActionNotOpenException` otherwise), and only before
+  `agentic.actions.ttl` (30m). A new proposal replaces the open one. The chat stays usable while one is open.
+- On confirm the permission policies and the data version are checked again, then the tool runs once as the user,
+  never retried. The supervisor explains the outcome; every step is in the `AuditStore`.
+- Register an `ActionPreconditions` bean per tool family for the card's text, the user's rights at proposal time and
+  the stale-data check (see `AbcActionPreconditions`).
 
 ## Add a skill
 

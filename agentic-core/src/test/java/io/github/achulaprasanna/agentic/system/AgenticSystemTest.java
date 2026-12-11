@@ -646,8 +646,9 @@ class AgenticSystemTest {
 
         assertThat(binding.toolsByAgent()).containsExactly(Map.entry("gamma", List.of("abc_get_project")));
         // the framework's recall tools have no agent in the test definitions
-        assertThat(binding.unselectedTools()).containsExactly("abc_get_project_report", "abc_search_timesheets",
-                "abc_untagged_lookup", "conversation_get_turns", "conversation_search");
+        assertThat(binding.unselectedTools()).containsExactly("abc_delete_project", "abc_get_project_report",
+                "abc_lookup_code", "abc_search_timesheets", "abc_untagged_lookup", "conversation_get_turns",
+                "conversation_search");
         assertThat(binding.emptySelections()).isEmpty();
     }
 

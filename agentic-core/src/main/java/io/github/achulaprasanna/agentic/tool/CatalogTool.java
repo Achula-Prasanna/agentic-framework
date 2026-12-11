@@ -20,4 +20,9 @@ public record CatalogTool(ToolSpecification specification, ToolExecutor executor
     public String name() {
         return specification.name();
     }
+
+    /** It changes data (no {@code readOnlyHint: true}): the model may only propose it; it runs after confirmation. */
+    public boolean changesData() {
+        return !metadata.readOnly();
+    }
 }

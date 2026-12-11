@@ -19,13 +19,12 @@ import dev.langchain4j.agentic.agent.ErrorRecoveryResult;
 import dev.langchain4j.guardrail.OutputGuardrailException;
 import dev.langchain4j.guardrail.config.OutputGuardrailsConfig;
 import io.github.achulaprasanna.agentic.tool.AgentToolProvider;
-import io.github.achulaprasanna.agentic.tool.ToolAccessPolicy;
 import io.github.achulaprasanna.agentic.tool.CatalogTool;
 import io.github.achulaprasanna.agentic.tool.ToolBindingReport;
 import io.github.achulaprasanna.agentic.tool.ToolCatalog;
 import io.github.achulaprasanna.agentic.tool.ToolErrorHandlers;
 import io.github.achulaprasanna.agentic.tool.ToolMetadata;
-import io.github.achulaprasanna.agentic.tool.ToolSettings;
+import io.github.achulaprasanna.agentic.tool.ToolRuntime;
 import dev.langchain4j.model.TokenCountEstimator;
 import dev.langchain4j.service.tool.search.simple.SimpleToolSearchStrategy;
 import dev.langchain4j.skills.Skills;
@@ -56,48 +55,41 @@ public class AgenticSystemBuilder {
     private final ModelRegistry models;
     private final Map<String, CustomAgent> customAgents;
     private final AgenticLimits limits;
+    private final ToolRuntime toolRuntime;
     private final ToolCatalog tools;
-    private final ToolSettings toolSettings;
     private final TokenCountEstimator tokenEstimator;
     private final SkillLibrary skills;
     private final EnvelopeSettings envelope;
     private final MemorySettings memory;
     private final SpecialistContext specialistContext;
-    private final List<ToolAccessPolicy> toolAccessPolicies;
 
     /**
-     * @param customAgents   {@link CustomAgent} beans keyed by bean name
-     * @param tools          the tools specialists may select
-     * @param tokenEstimator used to measure tool results against their cap
-     * @param skills         the skills specialists may list
-     * @param envelope       size cap and repair retries of specialist envelopes
-     * @param memory         the planner memory window
+     * @param customAgents      {@link CustomAgent} beans keyed by bean name
+     * @param toolRuntime       the tools specialists may use, their limits, access policies and write proposals
+     * @param skills            the skills specialists may list
+     * @param envelope          size cap and repair retries of specialist envelopes
+     * @param memory            the planner memory window
      * @param specialistContext appends the user's date, time zone and locale to specialist prompts
-     * @param toolAccessPolicies narrow each specialist's tools to the current caller, on every call
      */
     public AgenticSystemBuilder(
             ModelRegistry models,
             Map<String, CustomAgent> customAgents,
             AgenticLimits limits,
-            ToolCatalog tools,
-            ToolSettings toolSettings,
-            TokenCountEstimator tokenEstimator,
+            ToolRuntime toolRuntime,
             SkillLibrary skills,
             EnvelopeSettings envelope,
             MemorySettings memory,
-            SpecialistContext specialistContext,
-            List<ToolAccessPolicy> toolAccessPolicies) {
+            SpecialistContext specialistContext) {
         this.models = models;
         this.customAgents = Map.copyOf(customAgents);
         this.limits = limits;
-        this.tools = tools;
-        this.toolSettings = toolSettings;
-        this.tokenEstimator = tokenEstimator;
+        this.toolRuntime = toolRuntime;
+        this.tools = toolRuntime.catalog();
+        this.tokenEstimator = toolRuntime.estimator();
         this.skills = skills;
         this.envelope = envelope;
         this.memory = memory;
         this.specialistContext = specialistContext;
-        this.toolAccessPolicies = List.copyOf(toolAccessPolicies);
     }
 
     /** @param definitions already validated by {@code DefinitionValidator} */
@@ -245,11 +237,9 @@ public class AgenticSystemBuilder {
         if (!d.hasTools() && agentSkills == null) {
             return b.build();
         }
-        int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolSettings.maxToolCalls();
+        int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolRuntime.settings().maxToolCalls();
         if (d.hasTools()) {
-            b.toolProvider(new AgentToolProvider(d.id(), tools, java.util.Set.copyOf(d.domains()), toolSettings,
-                    maxToolCalls, tokenEstimator,
-                    toolAccessPolicies));
+            b.toolProvider(new AgentToolProvider(d.id(), toolRuntime, java.util.Set.copyOf(d.domains()), maxToolCalls));
             if (d.toolSearch()) {
                 b.toolSearchStrategy(new SimpleToolSearchStrategy());
             }

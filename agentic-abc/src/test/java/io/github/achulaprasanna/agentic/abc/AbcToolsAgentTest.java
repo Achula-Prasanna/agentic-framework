@@ -68,9 +68,10 @@ class AbcToolsAgentTest {
 
         assertThat(binding.toolsByAgent().get("project-agent")).containsExactly(
                 "abc_get_project", "abc_get_project_health", "abc_get_project_tasks", "abc_get_resource_allocation",
-                "abc_search_projects");
+                "abc_search_projects", "abc_update_task_progress");
         assertThat(binding.toolsByAgent().get("timesheet-agent")).containsExactly(
-                "abc_get_missing_timesheets", "abc_get_timesheet", "abc_search_timesheets");
+                "abc_add_timesheet_line", "abc_get_missing_timesheets", "abc_get_timesheet", "abc_search_timesheets",
+                "abc_submit_timesheet");
         assertThat(binding.toolsByAgent().get("resource-agent")).containsExactly(
                 "abc_get_overallocated_resources", "abc_get_resource_allocation", "abc_search_resources");
         assertThat(binding.unselectedTools()).isEmpty();

@@ -1,5 +1,6 @@
 package io.github.achulaprasanna.agentic.context;
 
+import io.github.achulaprasanna.agentic.action.PendingAction;
 import io.github.achulaprasanna.agentic.memory.EntityRegister;
 import io.github.achulaprasanna.agentic.memory.TurnFormat;
 import java.time.format.DateTimeFormatter;
@@ -17,7 +18,7 @@ public final class BuiltInContextContributors {
     private BuiltInContextContributors() {}
 
     public static List<ContextContributor> all() {
-        return List.of(user(), page(), summary(), entities(), recentTurns());
+        return List.of(user(), page(), summary(), entities(), recentTurns(), pendingActions());
     }
 
     /** Name, locale, time zone and today's date in the user's time zone, so "last week" can be resolved. */
@@ -66,6 +67,39 @@ public final class BuiltInContextContributors {
                     ? null
                     : (omitted + TurnFormat.format(ctx.recentTurns())).strip();
         });
+    }
+
+    /**
+     * The conversation's latest proposed changes and what became of them, newest first, so the supervisor knows
+     * whether a confirmation is still open. A change is confirmed only with the confirmation button, never in chat.
+     */
+    public static ContextContributor pendingActions() {
+        return named("pendingActions", ctx -> ctx.actions().isEmpty()
+                ? null
+                : ctx.actions().stream()
+                        .map(a -> "action " + a.id() + ": " + a.summary() + " (" + state(a, ctx) + ")")
+                        .collect(Collectors.joining("\n")));
+    }
+
+    static String state(PendingAction a, ConversationContext ctx) {
+        return switch (a.status()) {
+            case PROPOSED -> "waiting for the user's confirmation until "
+                    + a.expiresAt().atZone(ctx.now().getZone()).toLocalTime().withNano(0);
+            case CONFIRMED, EXECUTING -> "confirmed, being carried out";
+            case EXECUTED -> "done" + detail(a);
+            case FAILED, DENIED, STALE -> "not carried out, " + a.status().name().toLowerCase(Locale.ROOT) + detail(a);
+            case CANCELLED -> "cancelled by the user";
+            case EXPIRED -> "expired without confirmation";
+            case SUPERSEDED -> "replaced by a newer proposal";
+        };
+    }
+
+    private static String detail(PendingAction a) {
+        if (a.outcome() == null || a.outcome().isBlank()) {
+            return "";
+        }
+        String o = a.outcome().strip();
+        return ": " + (o.length() > 200 ? o.substring(0, 200) + "…" : o);
     }
 
     static String entity(EntityRegister.Entry e) {

@@ -71,7 +71,7 @@ class ContextRenderingTest {
     void templatesAreCheckedAtStartup() {
         assertThat(renderer.problems("{{context: user}} {{context: weather}} {{oops}}", "sup.md")).containsExactly(
                 "sup.md: unknown context block 'weather' in {{context: weather}} (known: [entities, page,"
-                        + " recentTurns, summary, user])",
+                        + " pendingActions, recentTurns, summary, user])",
                 "sup.md: the supervisor prompt contains '{{' other than {{include: name}} and {{context: name}}");
         List<ContextContributor> twice = new ArrayList<>(BuiltInContextContributors.all());
         twice.add(BuiltInContextContributors.user());

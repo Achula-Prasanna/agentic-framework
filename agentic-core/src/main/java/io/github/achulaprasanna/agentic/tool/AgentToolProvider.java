@@ -3,7 +3,6 @@ package io.github.achulaprasanna.agentic.tool;
 import dev.langchain4j.agentic.scope.AgenticScope;
 import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.invocation.LangChain4jManaged;
-import dev.langchain4j.model.TokenCountEstimator;
 import io.github.achulaprasanna.agentic.context.RequestContext;
 import java.util.HashSet;
 import java.util.List;
@@ -19,56 +18,42 @@ import java.util.concurrent.atomic.AtomicInteger;
  * The LangChain4j {@link ToolProvider} of one specialist. LangChain4j asks it for tools at the start of every agent
  * call (it is not {@linkplain #isDynamic() dynamic}, so it is not asked again inside the tool loop). Each time, it
  * takes the {@link ToolCatalog}'s tools in the agent's domains, lets the {@link ToolAccessPolicy}
- * beans narrow it for the current caller, and wraps every remaining tool in a {@link GuardedToolExecutor} that shares
- * one call counter: the agent's tool-call budget is per agent call.
+ * beans narrow it for the current caller, and gives each remaining tool its executor, all sharing one call counter
+ * (the agent's tool-call budget is per agent call): a {@link GuardedToolExecutor} for tools that only read, a
+ * {@link ProposingToolExecutor} for tools that change data, which turns the call into a proposal for the user.
  */
 public class AgentToolProvider implements ToolProvider {
 
     private static final Logger LOG = LoggerFactory.getLogger(AgentToolProvider.class);
 
     private final String agentId;
-    private final ToolCatalog catalog;
+    private final ToolRuntime runtime;
     private final Set<String> domains;
-    private final ToolSettings settings;
     private final int maxToolCalls;
-    private final TokenCountEstimator estimator;
     private final List<ToolAccessPolicy> policies;
 
-    public AgentToolProvider(
-            String agentId,
-            ToolCatalog catalog,
-            Set<String> domains,
-            ToolSettings settings,
-            int maxToolCalls,
-            TokenCountEstimator estimator) {
-        this(agentId, catalog, domains, settings, maxToolCalls, estimator, List.of());
-    }
-
-    /** @param policies applied in order on every call; empty = every selected tool */
-    public AgentToolProvider(
-            String agentId,
-            ToolCatalog catalog,
-            Set<String> domains,
-            ToolSettings settings,
-            int maxToolCalls,
-            TokenCountEstimator estimator,
-            List<ToolAccessPolicy> policies) {
-        this.policies = List.copyOf(policies);
+    /**
+     * @param domains      the agent's domains
+     * @param maxToolCalls the agent's tool-call budget per call
+     */
+    public AgentToolProvider(String agentId, ToolRuntime runtime, Set<String> domains, int maxToolCalls) {
         this.agentId = agentId;
-        this.catalog = catalog;
+        this.runtime = runtime;
         this.domains = Set.copyOf(domains);
-        this.settings = settings;
         this.maxToolCalls = maxToolCalls;
-        this.estimator = estimator;
+        this.policies = List.copyOf(runtime.policies().get());
     }
 
     @Override
     public ToolProviderResult provideTools(ToolProviderRequest request) {
         AtomicInteger calls = new AtomicInteger();
         ToolProviderResult.Builder result = ToolProviderResult.builder();
-        for (CatalogTool tool : permitted(catalog.select(domains), request)) {
-            result.add(tool.specification(),
-                    new GuardedToolExecutor(tool, settings.maxResultTokens(), calls, maxToolCalls, estimator));
+        for (CatalogTool tool : permitted(runtime.catalog().select(domains), request)) {
+            // a tool that changes data is only ever proposed here; it runs after the user confirms
+            result.add(tool.specification(), tool.changesData()
+                    ? new ProposingToolExecutor(agentId, tool, runtime.proposals(), calls, maxToolCalls)
+                    : new GuardedToolExecutor(tool, runtime.settings().maxResultTokens(), calls, maxToolCalls,
+                            runtime.estimator()));
         }
         return result.build();
     }

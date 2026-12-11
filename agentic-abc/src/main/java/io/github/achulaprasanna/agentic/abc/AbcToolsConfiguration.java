@@ -4,6 +4,7 @@ import io.github.achulaprasanna.agentic.abc.gateway.ProjectGateway;
 import io.github.achulaprasanna.agentic.abc.gateway.ResourceGateway;
 import io.github.achulaprasanna.agentic.abc.gateway.TimeGateway;
 import io.github.achulaprasanna.agentic.abc.mock.MockAbcGateway;
+import io.github.achulaprasanna.agentic.abc.tools.AbcActionPreconditions;
 import io.github.achulaprasanna.agentic.abc.tools.ProjectTools;
 import io.github.achulaprasanna.agentic.abc.tools.ResourceTools;
 import io.github.achulaprasanna.agentic.abc.tools.TimeTools;
@@ -39,5 +40,11 @@ public class AbcToolsConfiguration {
     @Bean
     public ResourceTools abcResourceTools(ResourceGateway resourceGateway) {
         return new ResourceTools(resourceGateway);
+    }
+
+    /** Confirmation-card text, entities and stale-data checks for the ABC tools that change data. */
+    @Bean
+    public AbcActionPreconditions abcActionPreconditions(TimeGateway timeGateway, ProjectGateway projectGateway) {
+        return new AbcActionPreconditions(timeGateway, projectGateway);
     }
 }
