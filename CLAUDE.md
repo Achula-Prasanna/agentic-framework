@@ -73,7 +73,7 @@ integration):
 - [x] Phase 1 — Skeleton (definitions from classpath, supervisor routing, model registry, custom agents)
 - [x] Phase 2 — Agent capabilities (tools, skills, response envelope, hot reload, mock gateway)
 - [x] Phase 3a — Thread handling (bounded execution, per-server and per-user caps, cancellation, timeouts)
-- [ ] Phase 5 — Write actions with human confirmation (pause/resume, audit), in memory first
+- [x] Phase 5 — Write actions with human confirmation (pause/resume, audit), in memory first
 - [ ] Phase 4 — Storage (SPIs, JPA/JDBC/in-memory adapters, conversations, persistent memory, pending actions)
 - [ ] Phase 3b — Embed in ABC, read-only (async API + SSE, user identity, page context, real read tools)
 - [ ] Phase 6 — Security and governance (permission-filtered tools, guardrails, budgets, residency)
