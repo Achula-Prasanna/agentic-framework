@@ -7,14 +7,13 @@ Agents are defined in `.md` or `.json` files. A LangChain4j **supervisor** LLM d
 based on their descriptions. Specialists answer with read-only ABC tools (mock data in Phase 2), skills, and a
 structured `specialist-response-v1` envelope; the supervisor keeps the conversation through memory layers
 (transcript, recent turns, summary, entity register, recall agent). Java loads the files, builds the agents,
-enforces limits and budgets, and hot-reloads edited files. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design
-and [docs/phase-2-report.md](docs/phase-2-report.md) for what Phase 2 delivered.
+enforces limits and budgets, and hot-reloads edited files. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
 
 ```
 agentic-framework-parent   pom.xml – version pins, dependencyManagement, Maven Enforcer rules
 ├── agentic-core            the framework (definitions, models, tools, agentic system builder, facade, Spring config)
 ├── agentic-abc             ABC gateway SPI, the mock gateway (fixtures in mock-abc/) and the ten abc_ read tools
-└── agentic-sample          sample ABC agents, EchoCustomAgent, OllamaModelProvider, console demo
+└── agentic-sample          sample ABC agents, prompts, skills and models; console demo
 ```
 
 ## Requirements
@@ -333,9 +332,9 @@ skills: [abc-response-style, timesheet-policies]
 1. Implement `CustomAgent` and register it as a Spring bean:
 
    ```java
-   @Component("echoCustomAgent")
-   public class EchoCustomAgent implements CustomAgent {
-       public Object handle(String task, AgenticScope scope) { return "ECHO: " + task; }
+   @Component("exchangeRates")
+   public class ExchangeRateAgent implements CustomAgent {
+       public Object handle(String task, AgenticScope scope) { return rateService.describe(task); }
    }
    ```
 
@@ -343,10 +342,10 @@ skills: [abc-response-style, timesheet-policies]
 
    ```markdown
    ---
-   id: echo
+   id: exchange-rates
    type: custom
-   description: Returns the given text verbatim. Only when the user asks to echo something.
-   handler: echoCustomAgent
+   description: Gives currency exchange rates from the finance system.
+   handler: exchangeRates
    ---
    ```
 
@@ -361,7 +360,7 @@ environment variable named in `apiKeyEnv`, and an `apiKey:` field in the file is
 ```yaml
 profiles:
   fast:
-    provider: openai-compatible        # openai | openai-compatible | lmstudio | ollama (sample) | yours
+    provider: openai-compatible        # openai | openai-compatible | lmstudio | yours
     baseUrl: "${LMSTUDIO_BASE_URL:http://localhost:1234/v1}"
     modelName: qwen2.5-3b-instruct
     temperature: 0.2
@@ -389,6 +388,6 @@ either of these ways:
 - as a Spring bean in the host context, or
 - with ServiceLoader: list the class in `META-INF/services/io.github.achulaprasanna.agentic.model.ModelProvider`.
 
-`agentic-sample` registers `OllamaModelProvider` this way, from outside the framework module. Use the JDK HTTP
+Use the JDK HTTP
 client (`new JdkHttpClientBuilder()`), and exclude any OkHttp/Netty transport the provider module pulls in. The
 enforcer bans them anyway.

@@ -6,7 +6,6 @@ import io.github.achulaprasanna.agentic.system.AgenticSystem;
 import io.github.achulaprasanna.agentic.system.AgenticSystemHolder;
 import io.github.achulaprasanna.agentic.model.ModelRegistry;
 import io.github.achulaprasanna.agentic.model.ObservedChatModel;
-import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -23,7 +22,7 @@ class SampleWiringTest {
             assertThat(system.definition().id()).isEqualTo("abc-supervisor");
             assertThat(system.registeredSubAgentNames())
                     .containsExactlyInAnyOrder("project-specialist", "time-specialist", "resource-specialist",
-                            "conversation-history", "echo");
+                            "conversation-history");
             assertThat(system.definition().systemPrompt())
                     .contains("shown to the user VERBATIM")
                     .contains("plain business English"); // include resolved
@@ -57,10 +56,6 @@ class SampleWiringTest {
             ModelRegistry models = ctx.getBean(ModelRegistry.class);
             // every registry model is wrapped for the usage log; the provider's model is inside
             assertThat(((ObservedChatModel) models.chatModel("default")).delegate()).isInstanceOf(OpenAiChatModel.class);
-            // second provider, discovered through META-INF/services of this module
-            assertThat(((ObservedChatModel) models.chatModel("local-ollama")).delegate())
-                    .isInstanceOf(OllamaChatModel.class);
-            assertThat(ctx.getBean("echoCustomAgent")).isInstanceOf(EchoCustomAgent.class);
         }
     }
 }

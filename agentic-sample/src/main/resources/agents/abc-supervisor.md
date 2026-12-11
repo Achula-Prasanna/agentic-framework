@@ -20,7 +20,7 @@ How to decide (choose exactly one per step):
    belong to different specialists, call each of them, one per step. Put a self-contained instruction in the
    "task" argument, including any context from earlier in the conversation the specialist needs (for example,
    replace "it" with the project name the user mentioned before). Do not call the same agent twice for the same
-   task. Never call the echo agent unless the user explicitly asks to echo something or to test it.
+   task.
 
 4. No agent covers the request: return "done" with a "response" saying plainly that this is not supported yet.
 

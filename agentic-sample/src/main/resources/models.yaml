@@ -24,22 +24,3 @@ profiles:
     timeout: 120s
     structuredOutput: "${LMSTUDIO_STRUCTURED_OUTPUT:false}"   # LM Studio supports it for most models
     # contextWindow: 32768       # set to the context length the model is LOADED with in LM Studio
-
-  # Hosted OpenAI (needs OPENAI_API_KEY in the environment).
-  openai:
-    provider: openai
-    modelName: "${OPENAI_MODEL:gpt-4o-mini}"
-    temperature: 0.1
-    structuredOutput: true
-    contextWindow: 128000
-    maxOutputTokens: 2000
-    timeout: 60s
-    apiKeyEnv: OPENAI_API_KEY
-
-  # Served by OllamaModelProvider (sample module) -- proves the ModelProvider extension point.
-  local-ollama:
-    provider: ollama
-    baseUrl: "${OLLAMA_BASE_URL:http://localhost:11434}"
-    modelName: "${OLLAMA_MODEL:llama3.1}"
-    temperature: 0.1
-    timeout: 120s

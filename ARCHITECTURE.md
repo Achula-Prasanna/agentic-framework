@@ -44,7 +44,7 @@ AgenticAssistant.chat(RequestContext ctx, msg)
 | `MessageWindowChatMemory` (in-memory store) | Conversation memory, as a message window per conversation id. |
 | `AgentListener` with `inheritedBySubagents() = true` | Collects invoked agent names per conversation. |
 | `AgentInstance.subagents()` on the built supervisor | Tests and the demo read the registered sub-agents back from LangChain4j. |
-| `OpenAiChatModel`, `OllamaChatModel` + `JdkHttpClientBuilder` | Models, on the JDK HTTP client. |
+| `OpenAiChatModel` + `JdkHttpClientBuilder` | Models, on the JDK HTTP client. |
 | `@Tool(metadata=…)`, `ToolSpecifications.toolSpecificationFrom`, `DefaultToolExecutor.builder()` | Tool specs and executors for `@Tool` beans, with our tags read from `ToolSpecification.metadata()`. |
 | `ToolProvider` / `ToolProviderResult` on `UntypedAgentBuilder.toolProvider` | Per-specialist tool set, resolved at the start of every agent call. |
 | `toolExecutionErrorHandler`, `toolArgumentsErrorHandler`, `hallucinatedToolNameStrategy`, `maxToolCallingRoundTrips` | Tool errors go back to the model as structured JSON; round trips are a backstop. |
@@ -116,8 +116,8 @@ Considered but not used:
 | Interface | Phase 1 implementation | Later |
 |---|---|---|
 | `DefinitionSource` | `ClasspathDefinitionSource` | filesystem / DB sources; hot reload (rebuild the agentic system, see 6.4) |
-| `ModelProvider` | `OpenAiCompatibleModelProvider` (+ `OllamaModelProvider` in the sample) | Anthropic, Azure OpenAI, ABC-managed endpoints |
-| `CustomAgent` | `EchoCustomAgent` (sample) | ABC-integrated Java agents |
+| `ModelProvider` | `OpenAiCompatibleModelProvider` | Anthropic, Azure OpenAI, ABC-managed endpoints |
+| `CustomAgent` | none shipped (core tests cover it) | Java agents that call an existing service |
 | Memory | `chatMemoryProvider` → `MessageWindowChatMemory` (in-memory) | `MessageWindowChatMemory.builder().chatMemoryStore(...)` for persistence; `AgenticScopePersister.setStore(...)` for scopes |
 | `ProjectGateway`, `TimeGateway`, `ResourceGateway` (`agentic-abc`) | `MockAbcGateway` (JSON fixtures) | Phase 3: real implementation running as the user, selectable per module |
 | `ToolSource` | `BeanToolSource` (`@Tool` Spring beans); host `ToolSource` beans are added too | an MCP source adapting `McpToolProvider` (7.3) |
@@ -172,13 +172,13 @@ Considered but not used:
 
 ## 7. Dependency notes
 
-- **Jackson.** LangChain4j 1.24.1 core, open-ai and ollama use **Jackson 2** (`com.fasterxml.jackson`, version
+- **Jackson.** LangChain4j 1.24.1 core and open-ai use **Jackson 2** (`com.fasterxml.jackson`, version
   `2.23.0` in `langchain4j-parent`), so Jackson 2 is required at runtime. The framework's own JSON/YAML uses
   **Jackson 3.3.0** (`tools.jackson`). LangChain4j also ships an opt-in `langchain4j-core-jackson3` module,
   which isn't used in Phase 1. Both Jackson BOMs manage `jackson-annotations` at `2.23`.
 - **The LangChain4j BOM *does* manage `langchain4j-agentic`** (at `1.24.1-beta34`) in 1.24.1, unlike older
   versions. It's still pinned explicitly, as requested.
-- **HTTP.** `langchain4j-open-ai` and `langchain4j-ollama` 1.24.1 depend on `langchain4j-http-client-jdk`, with
+- **HTTP.** `langchain4j-open-ai` 1.24.1 depends on `langchain4j-http-client-jdk`, with
   no OkHttp or Netty. The enforcer bans OkHttp, the Apache client and any Netty other than `4.2.18.Final`.
 - **Enforcer:** `dependencyConvergence`, `banDuplicatePomDependencyVersions`, Java `[17,)`, and banned
   `org.springframework.boot:*`, `javax.servlet:*`, and any `langchain4j-core` / `jackson-core` /
@@ -395,7 +395,7 @@ for budgeting.
 
 ### 8.10 As built (Phase 2 step 7)
 
-- **Profiles**: `contextWindow`, `maxOutputTokens` (OpenAI-compatible → `maxTokens`, Ollama → `numPredict`).
+- **Profiles**: `contextWindow`, `maxOutputTokens` (OpenAI-compatible → `maxTokens`).
 - **Fit check** (`BudgetCheck`, at startup, only for profiles with `contextWindow`):
   supervisor = planner prompt (measured from LangChain4j, ~370) + agent cards + `agentic.context.max-tokens` +
   `agentic.memory.planner-max-tokens` + one envelope + request reserve 300 + reply (`maxOutputTokens` or 500);

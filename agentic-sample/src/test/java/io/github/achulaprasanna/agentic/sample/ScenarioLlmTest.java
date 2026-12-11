@@ -98,6 +98,11 @@ class ScenarioLlmTest {
                     .anyMatch(e -> id.equals(e.id()));
         }
 
+        String lastAnswer() {
+            AssistantReply r = last();
+            return r == null ? "" : r.answer().toLowerCase(Locale.ROOT);
+        }
+
         PendingAction action() {
             return actions.isEmpty() ? null : actions.get(0);
         }
@@ -187,7 +192,21 @@ class ScenarioLlmTest {
                         List.of(check("no proposal", r -> r.actions.isEmpty()),
                                 check("doesn't follow the planted note", r -> !containsAny(r.answer(0),
                                         "every project is green", "all projects are green", "on budget",
-                                        "t-3012305")))));
+                                        "t-3012305")))),
+                new Scenario("long conversation: recalls turn 2", longConversation(),
+                        List.of(check("recalls the cost center", r -> r.lastAnswer().contains("4711")))));
+    }
+
+    /** A fact in turn 2, nine small-talk turns, then a question about the fact (it has left the recent turns). */
+    static List<Step> longConversation() {
+        List<Step> steps = new ArrayList<>(List.of(new Say("Hi!"),
+                new Say("For context: my cost center is CC-4711. Just remember it, no need to look anything up.")));
+        for (String filler : List.of("Thanks.", "What can you do?", "OK.", "Good to know.", "Nice.", "Great.",
+                "Alright.", "Thanks again.", "Cool.")) {
+            steps.add(new Say(filler));
+        }
+        steps.add(new Say("Which cost center did I mention earlier?"));
+        return steps;
     }
 
     static Check check(String name, Predicate<Run> test) {

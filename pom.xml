@@ -28,7 +28,7 @@
         <langchain4j.beta.version>1.24.1-beta34</langchain4j.beta.version>
         <spring.version>7.0.9</spring.version>
         <jackson3.version>3.3.0</jackson3.version>
-        <!-- Jackson 2 is used internally by LangChain4j core / open-ai / ollama (com.fasterxml.*). -->
+        <!-- Jackson 2 is used internally by LangChain4j core and open-ai (com.fasterxml.*). -->
         <jackson2.version>2.23.0</jackson2.version>
         <netty.version>4.2.18.Final</netty.version>
 
@@ -114,11 +114,6 @@
             <dependency>
                 <groupId>dev.langchain4j</groupId>
                 <artifactId>langchain4j-open-ai</artifactId>
-                <version>${langchain4j.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>dev.langchain4j</groupId>
-                <artifactId>langchain4j-ollama</artifactId>
                 <version>${langchain4j.version}</version>
             </dependency>
             <dependency>
