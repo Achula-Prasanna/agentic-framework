@@ -58,7 +58,8 @@ public class AgenticSettingsConfiguration {
         ActionSettings d = ActionSettings.DEFAULTS;
         return new ActionSettings(
                 duration(env, "agentic.actions.ttl", d.ttl()),
-                env.getProperty("agentic.actions.context-actions", Integer.class, d.contextActions()));
+                env.getProperty("agentic.actions.context-actions", Integer.class, d.contextActions()),
+                env.getProperty("agentic.actions.max-changes", Integer.class, d.maxChanges()));
     }
 
     /** Limits on concurrent turns (rejected at once when reached) and background summaries. */

@@ -107,7 +107,7 @@ Considered but not used:
 | `ObservedChatModel`, `CurrentAgent` | Providers take listeners only in their own builders; a wrapper adds the usage listener to every provider's model, host ones included. Agent attribution uses a thread-local the framework's `AgentListener` maintains. |
 | `AgenticAssistant.userFacing` | At `maxAgentsInvocations` LangChain4j returns the last sub-agent output (a reply's JSON) as the answer; the user gets that reply's `findings` (exact match). |
 | `ResultPages`, `read_result_page` | LangChain4j hands a tool result to the model whole. A result above its page size is kept for the agent call and read page by page, cut by size without parsing (§9.4). |
-| `ToolCallBudget` | One tool-call budget per agent call shared by reads, proposals and page reads; `maxSequentialToolsInvocations` counts round trips, not calls. |
+| `ToolCallBudget` | One tool-call budget per agent call shared by reads, page reads and refused or repeated proposals (new changes are bounded by the change-set size, §15.4); `maxSequentialToolsInvocations` counts round trips, not calls. |
 | Framework default prompt fragments (`META-INF/agentic/prompts/`, e.g. `skills-preamble.md`) | Wording stays in files; a host fragment of the same name overrides it. |
 | `PlanCheckingChatModel` + `plan-repair` prompt | The supervisor's planner fails the turn on an unparseable plan, an unknown or missing agent name, and returns an empty answer for `done` without a response. It has no guardrail or retry hook (`SupervisorAgentServiceImpl` offers none). The supervisor's model is wrapped: each plan is parsed exactly as LangChain4j parses it (`JsonParsingUtils.extractAndParseJson`, a public class in an `internal` package: re-check on upgrade) and sent back with what was wrong (§16). |
 | `TurnFailedException` | LangChain4j surfaces provider failures as its own exceptions, wrapped in agent-invocation exceptions; a host needs one typed failure with a reason it can word for the user. |
@@ -699,45 +699,88 @@ new root call. It does not fit:
 
 So the pause is at the **conversation level**, not the agent level: the turn ends normally with the proposal in the
 reply, the chat stays usable, and the decision is a separate API call that starts a new turn. Decided 2026-12-11:
-confirmation only by a button (`confirmAction(actionId)`), never by typed text; one open proposal per conversation; a
-new proposal supersedes the open one; the chat is never blocked.
+confirmation only by a button, never by typed text; the chat is never blocked. Revised 2026-12-12 (change sets, §15.4):
+the changes proposed in one turn are decided on together; a new turn's proposal supersedes the open set.
 
 ### 15.2 Structure
 
 | Piece | Role |
 |---|---|
 | `ToolCatalog` | admits write tools, but their public executor refuses. The real executors are private and handed out only against the `WriteCapability`, issued **once** (`grantWriteCapability()`, a second call throws). |
-| `ActionService` (`WriteProposals`) | the only holder of the capability. `propose` validates the arguments against the tool's schema, describes the change, supersedes the open proposal, stores and audits it, and returns `{"status":"awaiting_confirmation","executed":false,…}` to the model. `decide` records confirm/cancel exactly once (compare-and-set). `execute` runs a confirmed action once. |
-| `ProposingToolExecutor` | what an agent gets for a write tool (`AgentToolProvider`); counts against `maxToolCalls` and calls `propose`. |
-| `PendingAction` / `ActionStatus` | the state machine: `PROPOSED` → `CONFIRMED` → `EXECUTING` → `EXECUTED` / `FAILED` / `DENIED` / `STALE`, or `PROPOSED` → `CANCELLED` / `EXPIRED` / `SUPERSEDED`. Expiry is applied lazily when read (no timer). |
+| `ActionService` (`WriteProposals`) | the only holder of the capability. `propose` validates the arguments against the tool's schema, describes the change, adds it to the turn's change set (the set's first change supersedes the open set), stores and audits it, and returns `{"status":"awaiting_confirmation","executed":false,…}` to the model. `confirm` / `cancel` record a decision on a whole set exactly once (compare-and-set, undone if any change loses a race). `executeConfirmed` runs a confirmed set in order. |
+| `ProposingToolExecutor` | what an agent gets for a write tool (`AgentToolProvider`); calls `propose`. A new change doesn't use `maxToolCalls` (bounded by `agentic.actions.max-changes`); a refused or repeated proposal does. |
+| `PendingAction` / `ActionStatus` | the state machine: `PROPOSED` → `CONFIRMED` → `EXECUTING` → `EXECUTED` / `FAILED` / `DENIED`; `CONFIRMED` → `STALE` (checked before the set's first write) / `SKIPPED` (an earlier change in the set was not carried out); `PROPOSED` → `CANCELLED` / `EXPIRED` / `SUPERSEDED` / `WITHDRAWN`. `changeSetId` and `position` place it in its set. Expiry is applied lazily when read (no timer). |
 | `PendingActionStore`, `AuditStore` | SPIs, in memory for now (Phase 4 persists them). Every transition is an `AuditEvent` with the arguments and the outcome. |
 | `ActionPreconditions` | host SPI per tool: the human summary and entities for the card, the entity's rights checked **at proposal**, and a version token; `staleReason` compares it at execution. |
-| `AgenticAssistant` | `confirmAction` / `cancelAction` record the decision synchronously and start a turn: execute (for confirm), then the supervisor gets the `action-outcome` prompt, filled with data only. `actions(conversationId)` lists them for the UI. |
+| `AgenticAssistant` | `confirmActions` / `cancelAction` record the decision synchronously and start a turn: execute the set (for confirm, each write shielded from cancellation by `TurnHandle.uninterruptibly`), then the supervisor gets the `action-outcome` prompt, filled with data only (one entry per change). `confirmAction` is `confirmActions` with one id. `actions(conversationId)` lists them for the UI. |
 
 Guarantees:
 - **No write without a confirmed action.** Nothing but `ActionService` can reach a write executor (tests:
   `ToolCatalogTest`, `ActionServiceTest`).
 - **Exactly once.** Decide and execute are compare-and-set transitions; a double click gets
-  `ActionNotOpenException(ALREADY_DECIDED)`, a second `execute` throws. Writes are never retried; an interrupted write
-  is `FAILED` with "outcome unknown".
+  `ActionNotOpenException(ALREADY_DECIDED)` and records nothing; a change that is not `CONFIRMED` never runs. Writes
+  are never retried; an interrupted write is `FAILED` with "outcome unknown".
 - **As the user, rechecked.** The `ToolAccessPolicy` chain runs again at execution (`DENIED`), then
   `staleReason` (`STALE`), then the tool runs with the confirming user's `RequestContext`. Only the proposer can
   decide, only in the action's conversation, only before expiry.
-- **Busy conversation.** If the confirm turn can't start (`TurnRejectedException`), the decision is reverted to
-  `PROPOSED` so the user can press Confirm again. A cancellation stands either way.
+- **Busy conversation, cancel, timeout.** If the confirm turn can't start (`TurnRejectedException`), or ends before
+  all its writes ran, the changes not yet run are `PROPOSED` again so the user can press Confirm again; a cancel takes
+  effect between two writes, never inside one. A cancellation stands either way.
 - **The model knows.** The `pendingActions` context block lists the conversation's latest actions and their state, so
   the supervisor can answer "did it go through?" and tell a user who types "yes" to press Confirm.
 
-Behavior lives in files: the envelope prompt (`needs_confirmation`), the supervisor's rules, the `action-outcome`
-prompt and the sample `write-actions` skill. Settings: `agentic.actions.ttl` (30m), `agentic.actions.context-actions`
-(3). `AssistantReply.proposedActions` and `TurnListener.actionProposed` carry new proposals to the caller.
+Behavior lives in files: the envelope prompt (`needs_confirmation`, "Changes"), the supervisor's rules, the
+`action-outcome` prompt and the sample `write-actions` skill. Settings: `agentic.actions.ttl` (30m, per set),
+`agentic.actions.context-actions` (10 changes), `agentic.actions.max-changes` (20 per set).
+`AssistantReply.proposedActions` and `TurnListener.actionProposed` carry new proposals to the caller.
 
 ### 15.3 Limitations
-- In memory: proposals and the audit trail are lost on restart (Phase 4).
+- In memory: proposals and the audit trail are lost on restart (Phase 4 persists `PendingActionStore`, including
+  `changeSetId` and `position`).
 - No HTTP/SSE endpoints yet (Phase 3b); confirmation is a Java call.
-- One action per proposal; bulk and multi-action approvals are not built (the store and states allow them later).
+- A change set is not a transaction: the changes that ran before a failure stay made. The framework stops after the
+  failure and reports every change's result; undoing is a new request.
 - The mock write tools (`abc_add_timesheet_line`, `abc_submit_timesheet`, `abc_update_task_progress`) stand in for
-  the real ABC write set, which needs the discovery STOP GATE.
+  the real ABC write set, which needs the discovery STOP GATE. None of them creates a record, so the "propose the
+  next step after Confirm" flow is covered by a deterministic test only, not by a real-model scenario.
+
+### 15.4 Change sets (2026-12-12)
+
+Field use showed the one-open-proposal rule failing real requests: "create these four roles" became four rounds of
+"next one", and a request whose later steps needed an id created by an earlier one stopped after the first Confirm.
+
+**Unit of decision = the turn.** Every change proposed in one turn, by any specialist and any number of briefs, joins
+one change set (`PendingAction.changeSetId`, `position`). The user decides once per set: `confirmActions(ids)` runs
+the listed changes and cancels the set's other open ones (left out on the card); `cancelAction` cancels the set. The
+decision is all-or-nothing. A new turn's first proposal supersedes the open set; proposals in the same turn never
+supersede each other. The set shares one expiry.
+
+**Why the turn and not the model's own grouping.** Java can't know which changes belong together, and asking the
+model to declare groups adds a protocol it can get wrong. The turn is the user's request: what it proposed is what
+the user asked for. No routing or interpretation in Java: it only groups, orders and bounds.
+
+**Execution order and failure.** Confirmed changes run in proposal order (the prompts tell specialists to propose in
+the order they must run). The data versions are checked for the whole set before the first write, so the set's own
+writes don't make its later changes stale, and a set whose data someone else changed meanwhile runs not at all.
+After a change that is not carried out, the rest are `SKIPPED`: a later change may rely on an earlier one (submit a
+time sheet after adding its hours), and continuing could do harm. Permission is re-checked before every write.
+
+**Guards in the turn.** The same change (same tool, same arguments) proposed twice in a turn, e.g. by a re-brief or a
+repaired reply, is recorded once; the model is told it was already proposed. A set holds at most
+`agentic.actions.max-changes`; beyond it the model is told to list the rest as gaps. New changes don't use the
+agent's `maxToolCalls` (sized for lookups); refused or repeated proposals do, so a looping model is stopped. The
+LangChain4j round-trip backstop is sized for both (`AgentToolProvider.maxToolCallsPerCall`).
+
+**Dependent steps.** A step that needs an id that doesn't exist yet can't be in the same set. The specialist lists it
+under `gaps` as "after confirmation"; the supervisor names it in the proposal; after Confirm, the `action-outcome`
+prompt tells the supervisor to propose the next such step with the new ids under KNOWN, only steps the user asked
+for, never after a Cancel or a failed prerequisite. This is prompt-driven: the outcome message carries each change's
+result and details (new ids), the conversation data carries the request.
+
+Tests: `ActionServiceTest` (sets, duplicates, limit, partial confirmation, all-or-nothing decisions, ordered run with
+stop, cancel between writes) and `AbcActionsTest` (end to end with the mock gateway: confirm all, left-out changes,
+stale data runs nothing, failure skips the rest, cancel the set, two briefs one set, the lookup budget, the next step
+proposed in the confirmation turn, never left hanging under cancellation races).
 
 ## 16. Loop invariants and hardening (release 1)
 

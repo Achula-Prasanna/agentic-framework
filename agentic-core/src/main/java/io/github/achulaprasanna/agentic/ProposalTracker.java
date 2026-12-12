@@ -12,13 +12,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Collectors;
 
 /**
- * The human-in-the-loop bookkeeping around turns: which changes a running turn proposed (they go into its reply, or
- * are withdrawn if the turn doesn't complete), and putting a confirmation back to open if its turn ends before the
- * write started.
+ * The human-in-the-loop bookkeeping around turns: which changes a running turn proposed (one change set per turn; they
+ * go into its reply, or are withdrawn if the turn doesn't complete), putting confirmations back to open if their turn
+ * ends before they ran, and the outcome message for the supervisor.
  */
 final class ProposalTracker {
+
+    /** Characters of a change's outcome the supervisor gets: room for ids and messages, not for payloads. */
+    private static final int MAX_DETAILS = 600;
 
     private final ActionService actions;
     /** Actions proposed during the conversation's running turn (one turn per conversation at a time). */
@@ -32,9 +36,10 @@ final class ProposalTracker {
         });
     }
 
-    /** A turn starts: nothing proposed yet. */
+    /** A turn starts: nothing proposed yet, and what it proposes forms a new change set. */
     void reset(String conversationId) {
         byConversation.remove(conversationId);
+        actions.newChangeSet(conversationId);
     }
 
     /** The turn completed: what it proposed goes into its reply. */
@@ -51,22 +56,33 @@ final class ProposalTracker {
         }
     }
 
-    /** What the supervisor is told after a decision: the {@code action-outcome} prompt, filled with data. */
-    static String outcomeMessage(String template, PendingAction action, String decision) {
-        return PromptTemplate.from(template).apply(Map.of(
-                        "summary", action.summary(),
-                        "decision", decision,
-                        "status", action.status().name(),
-                        "outcome", action.outcome() == null ? "" : action.outcome()))
-                .text();
+    /**
+     * What the supervisor is told after a decision: the {@code action-outcome} prompt, filled with data. Each change is
+     * one numbered entry: its summary, its result and the tool's or framework's details.
+     */
+    static String outcomeMessage(String template, String decision, List<PendingAction> changes) {
+        String list = changes.stream()
+                .map(a -> a.position() + ". " + a.summary() + "\n   result: " + a.status().name()
+                        + details(a.outcome()))
+                .collect(Collectors.joining("\n"));
+        return PromptTemplate.from(template).apply(Map.of("decision", decision, "changes", list)).text();
+    }
+
+    /** The outcome, shortened: enough for new ids and error messages, never a whole payload. */
+    private static String details(String outcome) {
+        if (outcome == null || outcome.isBlank()) {
+            return "";
+        }
+        String text = outcome.strip();
+        return "\n   details: " + (text.length() > MAX_DETAILS ? text.substring(0, MAX_DETAILS) + "…" : text);
     }
 
     /**
-     * Wraps the caller's listener for a confirm turn: if the turn ends before the write started (cancelled, timed out
-     * or failed first), the action is open again, so a confirmation is never left hanging; after the write started
-     * this does nothing. Runs before the caller's listener and before the turn's result completes.
+     * Wraps the caller's listener for a confirm turn: if the turn ends before all its writes ran (cancelled, timed out
+     * or failed first), the changes not yet run are open again, so a confirmation is never left hanging; a change
+     * that ran or was skipped keeps its status. Runs before the caller's listener and before the turn's result completes.
      */
-    TurnListener reopeningOnEarlyEnd(String actionId, TurnListener listener) {
+    TurnListener reopeningOnEarlyEnd(List<String> actionIds, TurnListener listener) {
         TurnListener delegate = listener == null ? TurnListener.NONE : listener;
         return new TurnListener() {
             @Override
@@ -91,13 +107,13 @@ final class ProposalTracker {
 
             @Override
             public void failed(TurnHandle turn, Throwable error) {
-                actions.reopen(actionId);
+                actionIds.forEach(actions::reopen);
                 delegate.failed(turn, error);
             }
 
             @Override
             public void cancelled(TurnHandle turn, TurnCancelledException.Reason reason) {
-                actions.reopen(actionId);
+                actionIds.forEach(actions::reopen);
                 delegate.cancelled(turn, reason);
             }
         };

@@ -211,6 +211,8 @@ Tools that change data never run when you call them. They return `"status": "awa
 and a summary. Reply with status `needs_confirmation`, and put in your findings exactly what you proposed. Nothing
 has changed yet, so never write that it is done. Propose one change at a time.
 ```
+(The "Changes" part was later replaced by change sets: all the changes of a turn are proposed together. See
+ARCHITECTURE §15.4.)
 
 ### 7.2 `use-tools.md` (sample include; small changes only)
 

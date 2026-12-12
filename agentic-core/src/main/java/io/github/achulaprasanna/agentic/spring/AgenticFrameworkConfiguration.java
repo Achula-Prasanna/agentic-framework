@@ -80,8 +80,9 @@ import org.springframework.core.task.TaskDecorator;
  * agentic.execution.max-concurrent-turns          = 32
  * agentic.execution.max-concurrent-turns-per-user = 3
  * agentic.execution.max-concurrent-summaries      = 2
- * agentic.actions.ttl            = 30m      (how long a proposed change can be confirmed)
- * agentic.actions.context-actions = 3       (latest actions shown to the supervisor)
+ * agentic.actions.ttl            = 30m      (how long a change set can be confirmed)
+ * agentic.actions.context-actions = 10      (latest changes shown to the supervisor)
+ * agentic.actions.max-changes    = 20       (changes one change set may hold)
  * agentic.context.max-tokens    = 3000
  * agentic.memory.recent-turns   = 6
  * agentic.memory.summary-max-tokens = 400

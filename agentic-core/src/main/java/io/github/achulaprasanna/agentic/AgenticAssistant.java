@@ -2,6 +2,7 @@ package io.github.achulaprasanna.agentic;
 
 import io.github.achulaprasanna.agentic.action.ActionNotOpenException;
 import io.github.achulaprasanna.agentic.action.ActionService;
+import io.github.achulaprasanna.agentic.action.ActionStatus;
 import io.github.achulaprasanna.agentic.action.PendingAction;
 import io.github.achulaprasanna.agentic.context.ContextBudget;
 import io.github.achulaprasanna.agentic.context.RequestContext;
@@ -55,7 +56,8 @@ import org.springframework.core.task.TaskDecorator;
  *
  * <p>Tools that change data are never executed by the model: calling one proposes the change
  * ({@link PendingAction}, in {@link AssistantReply#proposedActions()}), and it runs only after the user confirms it with
- * {@link #confirmAction} ({@link #cancelAction} declines it). The chat is never blocked by an open proposal.
+ * {@link #confirmActions} ({@link #cancelAction} declines it). The changes proposed in one turn form one change set,
+ * decided on at once. The chat is never blocked by an open proposal.
  *
  * <p>Conversations are released from memory by {@link #endConversation} or after {@code agentic.memory.idle-timeout}
  * without a turn.
@@ -152,38 +154,52 @@ public class AgenticAssistant implements AutoCloseable {
     }
 
     /**
-     * The user confirmed a proposed change (the confirmation card's button). Recorded at once, exactly once; then a
-     * turn executes it (permission and data version re-checked, run once as the user, never retried) and the
-     * supervisor tells the user the outcome.
-     *
-     * @throws ActionNotOpenException if the action is unknown here, someone else's, expired or already decided (a
-     *     second click); nothing runs
-     * @throws TurnRejectedException  if the conversation is busy or a limit is reached; the action stays open
+     * The user confirmed a proposed change: {@link #confirmActions} with one id. If the change set holds other open
+     * changes, they are cancelled.
      */
     public TurnHandle confirmAction(RequestContext context, String actionId, TurnListener listener) {
-        PendingAction confirmed = actions.decide(actionId, context, ActionService.Decision.CONFIRM);
+        return confirmActions(context, List.of(actionId), listener);
+    }
+
+    /**
+     * The user confirmed changes of one change set (the confirmation card's Confirm, with the changes they kept
+     * selected). Recorded at once, exactly once; the set's other open changes are cancelled. Then a turn executes the
+     * confirmed changes in the order they were proposed (each: permission and data version re-checked, run once as
+     * the user, never retried; after a change that is not carried out the rest are skipped) and the supervisor tells
+     * the user the outcome, or proposes the request's next step.
+     *
+     * @param actionIds the changes to run, all from one change set ({@link PendingAction#changeSetId()})
+     * @throws ActionNotOpenException if one is unknown here, someone else's, expired or already decided (a second
+     *     click); nothing is recorded and nothing runs
+     * @throws TurnRejectedException  if the conversation is busy or a limit is reached; the confirmed changes are open
+     *     again
+     */
+    public TurnHandle confirmActions(RequestContext context, List<String> actionIds, TurnListener listener) {
+        List<PendingAction> decided = actions.confirm(actionIds, context);
+        List<PendingAction> toRun = decided.stream().filter(a -> a.status() == ActionStatus.CONFIRMED).toList();
+        List<String> runIds = toRun.stream().map(PendingAction::id).toList();
         try {
-            return start(context, proposals.reopeningOnEarlyEnd(confirmed.id(), listener), turn -> {
-                // the write is never interrupted halfway; a cancel or timeout takes effect right after it
-                PendingAction done = turn.uninterruptibly(() -> actions.execute(confirmed.id(), context));
-                return runTurn(turn, context, outcomeMessage(done, "confirmed"));
+            return start(context, proposals.reopeningOnEarlyEnd(runIds, listener), turn -> {
+                actions.executeConfirmed(runIds, context, turn::uninterruptibly);
+                return runTurn(turn, context, outcomeMessage("confirmed", current(decided)));
             });
         } catch (TurnRejectedException e) {
-            actions.reopen(confirmed.id());
+            runIds.forEach(actions::reopen);
             throw e;
         }
     }
 
     /**
-     * The user cancelled a proposed change. Recorded at once; then a turn lets the supervisor acknowledge it.
+     * The user cancelled a change set (the confirmation card's Cancel): every open change of the set {@code actionId}
+     * belongs to is cancelled. Recorded at once; then a turn lets the supervisor acknowledge it.
      *
      * @throws ActionNotOpenException if the action is unknown here, someone else's, expired or already decided
      * @throws TurnRejectedException  if the acknowledging turn can't start (the cancellation stands; the supervisor
      *     sees it in its context on the next turn)
      */
     public TurnHandle cancelAction(RequestContext context, String actionId, TurnListener listener) {
-        PendingAction cancelled = actions.decide(actionId, context, ActionService.Decision.CANCEL);
-        return start(context, listener, turn -> runTurn(turn, context, outcomeMessage(cancelled, "cancelled")));
+        List<PendingAction> cancelled = actions.cancel(actionId, context);
+        return start(context, listener, turn -> runTurn(turn, context, outcomeMessage("cancelled", cancelled)));
     }
 
     /** The conversation's latest proposed changes, newest first (e.g. to show open confirmation cards again). */
@@ -191,8 +207,13 @@ public class AgenticAssistant implements AutoCloseable {
         return actions.recent(conversationId, Integer.MAX_VALUE);
     }
 
-    private String outcomeMessage(PendingAction action, String decision) {
-        return ProposalTracker.outcomeMessage(systems.current().prompts().actionOutcome(), action, decision);
+    private String outcomeMessage(String decision, List<PendingAction> changes) {
+        return ProposalTracker.outcomeMessage(systems.current().prompts().actionOutcome(), decision, changes);
+    }
+
+    /** The changes as they are now (after running), in position order. */
+    private List<PendingAction> current(List<PendingAction> changes) {
+        return changes.stream().map(a -> actions.find(a.id()).orElse(a)).toList();
     }
 
     /**

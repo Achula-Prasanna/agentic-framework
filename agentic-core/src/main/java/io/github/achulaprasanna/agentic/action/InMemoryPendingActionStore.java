@@ -9,6 +9,11 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Pending actions in memory: lost on restart (Phase 4 adds persistent stores). */
 public class InMemoryPendingActionStore implements PendingActionStore {
 
+    private static final Comparator<PendingAction> NEWEST_FIRST = Comparator
+            .comparing(PendingAction::proposedAt)
+            .thenComparingInt(PendingAction::position)
+            .reversed();
+
     private final Map<String, PendingAction> actions = new ConcurrentHashMap<>();
 
     @Override
@@ -40,8 +45,16 @@ public class InMemoryPendingActionStore implements PendingActionStore {
     public List<PendingAction> recent(String conversationId, int limit) {
         return actions.values().stream()
                 .filter(a -> a.conversationId().equals(conversationId))
-                .sorted(Comparator.comparing(PendingAction::proposedAt).reversed())
+                .sorted(NEWEST_FIRST)
                 .limit(limit)
+                .toList();
+    }
+
+    @Override
+    public List<PendingAction> changeSet(String conversationId, String changeSetId) {
+        return actions.values().stream()
+                .filter(a -> a.conversationId().equals(conversationId) && a.changeSetId().equals(changeSetId))
+                .sorted(Comparator.comparingInt(PendingAction::position))
                 .toList();
     }
 

@@ -124,7 +124,7 @@ AssistantReply reply = assistant.chat(request, "Who is overallocated next month?
 reply.answer();             // the supervisor's answer
 reply.invokedAgents();      // e.g. [resource-specialist]
 reply.specialistResults();  // each specialist's findings
-reply.proposedActions();    // changes waiting for Confirm
+reply.proposedActions();    // the change set waiting for Confirm
 
 // or without blocking; the turn runs on the framework's threads
 TurnHandle turn = assistant.submit(request, "Who is overallocated next month?", listener);
@@ -180,7 +180,9 @@ if it exists.
 | `agentic.tools.max-result-tokens` | `2000` | page size of a tool result (a tool can set its own) |
 | `agentic.tools.max-calls` | `5` | tool calls per specialist call (`limits.maxToolCalls` per agent) |
 | `agentic.tools.scan-beans` | `true` | `false`: tools only from `ToolSource` beans |
-| `agentic.actions.ttl` | `30m` | how long a proposed change can be confirmed |
+| `agentic.actions.ttl` | `30m` | how long a change set can be confirmed |
+| `agentic.actions.max-changes` | `20` | changes one change set may hold (new changes don't use `max-calls`) |
+| `agentic.actions.context-actions` | `10` | latest changes the supervisor sees in its context |
 | `agentic.definitions.directory` | none | a folder with `agents/`, `prompts/`, `skills/` that overrides the classpath |
 | `agentic.reload.enabled` | `true` | watch that folder and hot-reload |
 
@@ -235,16 +237,24 @@ public String getResourceAllocation(@P("the resource id") String resourceId, Age
 
 ## Changes need the user's confirmation
 
-A call to a tool that changes data creates a `PendingAction`; nothing is written. The reply carries it, and the UI
-shows Confirm and Cancel:
+A call to a tool that changes data creates a `PendingAction`; nothing is written. All the changes proposed in one
+turn form one **change set**, and the UI shows them as one card with Confirm and Cancel:
 
 ```java
-PendingAction card = reply.proposedActions().get(0);               // summary, entities, expiresAt
-TurnHandle done = assistant.confirmAction(request, card.id(), listener);   // or cancelAction(...)
+List<PendingAction> card = reply.proposedActions();        // one change set, in order: summary, entities, expiresAt
+TurnHandle done = assistant.confirmActions(request, idsTheUserKept, listener);  // Confirm
+TurnHandle none = assistant.cancelAction(request, card.get(0).id(), listener);  // Cancel: the whole set
 ```
 
-- Only the proposer can decide, only once, and only before `agentic.actions.ttl`.
-- On Confirm, the user's rights and the data version are checked again, then the tool runs once as the user.
+- "Create these four roles" is one card with four changes, not four rounds of "next one". The user can untick some
+  before confirming; those are cancelled.
+- Only the proposer can decide, once, for the whole set, and only before `agentic.actions.ttl`.
+- On Confirm, the data the changes are based on is checked once for the whole set, before the first write. Then the
+  changes run in the order they were proposed, each as the user with their rights checked again. If one is not
+  carried out, the ones after it are skipped (a later change may rely on it).
+- A step that needs the result of a change, such as the id of a record it creates, is proposed after the
+  confirmation: the supervisor gets the outcome and proposes that step in the same turn.
+- A new turn's proposal replaces a set that is still open. The same change proposed twice in a turn is recorded once.
 - Every step is recorded in the `AuditStore`.
 - An `ActionPreconditions` bean per tool family supplies the card text and the checks (see `AbcActionPreconditions`).
 

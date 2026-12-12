@@ -21,8 +21,12 @@ public interface PendingActionStore {
      */
     boolean transition(String actionId, ActionStatus expected, PendingAction updated);
 
-    /** The conversation's actions, newest first, at most {@code limit}. */
+    /** The conversation's actions, newest first (the latest change set first, its last change first), at most
+     * {@code limit}. */
     List<PendingAction> recent(String conversationId, int limit);
+
+    /** The actions of one change set, in {@code position} order; empty if there is none. */
+    List<PendingAction> changeSet(String conversationId, String changeSetId);
 
     /** Forgets a conversation's actions (it ended or was idle too long; see {@code ConversationTranscript}). */
     default void release(String conversationId) {}

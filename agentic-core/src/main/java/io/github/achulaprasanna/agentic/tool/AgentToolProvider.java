@@ -66,6 +66,15 @@ public class AgentToolProvider implements ToolProvider {
         return result.build();
     }
 
+    /**
+     * The most tool calls one agent call can make before it must answer: its budget, plus the new changes it may
+     * propose if it has tools that change data (those don't use the budget). Sizes LangChain4j's round-trip backstop.
+     */
+    public int maxToolCallsPerCall() {
+        boolean proposes = runtime.catalog().select(domains).stream().anyMatch(CatalogTool::changesData);
+        return maxToolCalls + (proposes ? runtime.proposals().maxChanges() : 0);
+    }
+
     /** The tool's own page size from its metadata, or the default ({@code agentic.tools.max-result-tokens}). */
     int pageTokens(CatalogTool tool) {
         Integer own = tool.metadata().maxResultTokens();

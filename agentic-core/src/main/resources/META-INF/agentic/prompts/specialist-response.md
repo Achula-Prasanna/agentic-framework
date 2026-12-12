@@ -56,6 +56,13 @@ Reply:
  "evidence": ["search_books(title='Dune')", "get_copies(B-1704)"]}
 
 ## Changes
-Tools that change data never run when you call them. They return `"status": "awaiting_confirmation"`, an action
-id and a summary. Reply with status `needs_confirmation` and put in your findings exactly what you proposed, with
-names and ids. Nothing has changed yet, so never write that it is done. Propose one change at a time.
+Tools that change data never run when you call them: each call proposes one change and returns
+`"status": "awaiting_confirmation"`, an action id and a summary. The user confirms or cancels all the changes
+proposed in this turn together, and the confirmed ones run in the order you proposed them.
+- Propose every change the brief asks for: one tool call per change, all before you reply. Propose them in the order
+  they must run (for example, add the hours before submitting the time sheet).
+- A change that needs something that doesn't exist yet, such as the id of a record another proposed change creates,
+  can't be proposed now. Add it to `gaps` as "after confirmation: <the change>".
+- If a result has a `note` saying the change was already proposed, don't propose it again.
+- Reply with status `needs_confirmation`. In your findings, list each proposed change with its action id, names and
+  ids. Nothing has changed yet, so never write that anything is done.

@@ -9,8 +9,13 @@ import java.util.Objects;
  * A change an agent proposed and the user has to decide on. The model never executes a tool that changes data:
  * calling one creates this record, and only {@link ActionService} executes it, after the user confirmed.
  *
+ * <p>Every change proposed in one turn belongs to the same <b>change set</b>: the user decides on the set at once
+ * (one confirmation card), and its confirmed changes run in {@code position} order.
+ *
  * @param id             unique id, shown to the user's UI (the confirmation card) and to the model
  * @param conversationId where it was proposed
+ * @param changeSetId    the change set it belongs to: the changes proposed in the same turn
+ * @param position       its place in the change set, from 1, in the order it was proposed (and is executed)
  * @param userId         who may decide on it (the user of the proposing turn)
  * @param agentId        the specialist that proposed it
  * @param toolName       the tool to execute on confirmation
@@ -28,6 +33,8 @@ import java.util.Objects;
 public record PendingAction(
         String id,
         String conversationId,
+        String changeSetId,
+        int position,
         String userId,
         String agentId,
         String toolName,
@@ -44,6 +51,10 @@ public record PendingAction(
     public PendingAction {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(conversationId, "conversationId");
+        Objects.requireNonNull(changeSetId, "changeSetId");
+        if (position < 1) {
+            throw new IllegalArgumentException("position must be >= 1");
+        }
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(toolName, "toolName");
         Objects.requireNonNull(status, "status");
@@ -52,7 +63,7 @@ public record PendingAction(
 
     /** The same action in another status. */
     public PendingAction with(ActionStatus newStatus, Instant at, String newOutcome) {
-        return new PendingAction(id, conversationId, userId, agentId, toolName, arguments, summary, entities, version,
+        return new PendingAction(id, conversationId, changeSetId, position, userId, agentId, toolName, arguments, summary, entities, version,
                 proposedAt, expiresAt, newStatus,
                 newStatus == ActionStatus.PROPOSED ? null : decidedAt != null ? decidedAt : at,
                 newOutcome == null ? outcome : newOutcome);

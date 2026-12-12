@@ -7,7 +7,12 @@ import dev.langchain4j.service.tool.ToolExecutor;
 
 /**
  * What a specialist gets for a tool that changes data: calling it never executes the tool, it creates a proposal for
- * the user to confirm ({@link WriteProposals}). Counts against the agent's tool-call budget like any call.
+ * the user to confirm ({@link WriteProposals}).
+ *
+ * <p>A call that records a new change doesn't use the agent's tool-call budget: the number of changes is bounded by
+ * the change-set size ({@code agentic.actions.max-changes}), and a request like "create these eight roles" must not
+ * fail on a budget sized for lookups. A call that records nothing (refused, or a change already proposed) uses the
+ * budget, so a model that keeps repeating itself is stopped.
  */
 final class ProposingToolExecutor implements ToolExecutor {
 
@@ -30,12 +35,22 @@ final class ProposingToolExecutor implements ToolExecutor {
 
     @Override
     public ToolExecutionResult executeWithContext(ToolExecutionRequest request, InvocationContext context) {
-        ToolExecutionResult refused = budget.take(tool.name());
-        if (refused != null) {
-            return refused;
+        WriteProposals.Proposal proposal;
+        try {
+            proposal = proposals.propose(agentId, tool, request.arguments(), context);
+        } catch (RuntimeException e) {
+            ToolExecutionResult refused = budget.take(tool.name());
+            if (refused != null) {
+                return refused;
+            }
+            throw e;
         }
-        return ToolExecutionResult.builder()
-                .resultText(proposals.propose(agentId, tool, request.arguments(), context))
-                .build();
+        if (!proposal.recorded()) {
+            ToolExecutionResult refused = budget.take(tool.name());
+            if (refused != null) {
+                return refused;
+            }
+        }
+        return ToolExecutionResult.builder().resultText(proposal.resultText()).build();
     }
 }

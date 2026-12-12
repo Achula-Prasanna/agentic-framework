@@ -39,7 +39,8 @@ import org.springframework.core.env.MapPropertySource;
 
 /**
  * Phase 5 end to end, with real LangChain4j agents (scripted model) and the mock gateway: propose → confirm →
- * execute, cancel, double confirm, stale data, permissions at proposal and execution, expiry, supersession.
+ * execute, cancel, double confirm, stale data, permissions at proposal and execution, expiry, supersession, and change
+ * sets (several changes in one turn, decided together, run in order).
  */
 class AbcActionsTest {
 
@@ -164,7 +165,7 @@ class AbcActionsTest {
                 ActionStatus.EXECUTING, ActionStatus.EXECUTED);
         // the supervisor got the outcome as data, from the action-outcome prompt
         assertThat(userText(last(model("default").requests())))
-                .contains("the user's decision: confirmed", "result: EXECUTED");
+                .contains("The user's decision: confirmed", "result: EXECUTED");
     }
 
     @Test
@@ -346,53 +347,270 @@ class AbcActionsTest {
         PendingAction failed = assistant.actions("c1").get(0);
         assertThat(failed.status()).isEqualTo(ActionStatus.FAILED);
         assertThat(failed.outcome()).contains("No time sheet with id '50002'");
-        assertThat(trail(action.id())).endsWith(ActionStatus.EXECUTING, ActionStatus.FAILED);
+        assertThat(trail(action.id())).endsWith(ActionStatus.CONFIRMED, ActionStatus.FAILED);
     }
 
     @Test
     void aConfirmationIsNeverLeftHangingWhateverHappensToItsTurn() throws Exception {
         start(Map.of());
+        ActionService service = ctx.getBean(ActionService.class);
         for (int i = 0; i < 30; i++) {
-            PendingAction action = propose(DEMO).proposedActions().get(0);
+            List<String> ids = ids(proposeSet(ADD_6H_CALL, ADD_2H_CALL).proposedActions());
             model("default").plan("""
                     {"agentName": "done", "arguments": {"response": "ok"}}""");
-            var turn = assistant.confirmAction(DEMO, action.id(), null);
-            turn.cancel(); // races the write: before it, during it, or after it
+            var turn = assistant.confirmActions(DEMO, ids, null);
+            turn.cancel(); // races the writes: before them, between them, during one, or after them
             try {
                 turn.result().get(10, TimeUnit.SECONDS);
             } catch (java.util.concurrent.ExecutionException expected) {
                 // cancelled
             }
-            // the turn's result is complete: the action is final or open again, never in between
-            PendingAction after = ctx.getBean(ActionService.class).find(action.id()).orElseThrow();
-            assertThat(after.status()).as("round %d", i)
-                    .isIn(ActionStatus.PROPOSED, ActionStatus.EXECUTED);
+            // the turn's result is complete: every change is final or open again, never in between, and a change
+            // never ran after one that didn't
+            List<ActionStatus> after = ids.stream()
+                    .map(id -> service.find(id).orElseThrow().status()).toList();
+            assertThat(after).as("round %d", i).isIn(
+                    List.of(ActionStatus.EXECUTED, ActionStatus.EXECUTED),
+                    List.of(ActionStatus.EXECUTED, ActionStatus.PROPOSED),
+                    List.of(ActionStatus.PROPOSED, ActionStatus.PROPOSED));
             awaitFree();
-            if (after.status() == ActionStatus.PROPOSED) {
-                decided("ok", () -> assistant.cancelAction(DEMO, action.id(), null));
+            if (after.contains(ActionStatus.PROPOSED)) {
+                String open = ids.get(after.indexOf(ActionStatus.PROPOSED));
+                decided("ok", () -> assistant.cancelAction(DEMO, open, null));
                 awaitFree();
             }
         }
     }
 
     @Test
-    void aProposalFromATurnThatDidNotCompleteIsWithdrawnAndCannotBeConfirmed() {
+    void theProposalsFromATurnThatDidNotCompleteAreWithdrawnAndCannotBeConfirmed() {
         start(Map.of());
         model("default").plan("""
-                {"agentName": "timesheet-agent", "arguments": {"task": "add 6 h"}}""",
-                ScriptedChatModel.failure("http")); // the supervisor fails after the proposal
+                {"agentName": "timesheet-agent", "arguments": {"task": "add 6 h and 2 h"}}""",
+                ScriptedChatModel.failure("http")); // the supervisor fails after the proposals
         model("fast").specialist(
                 ScriptedChatModel.toolCall("abc_add_timesheet_line", ADD_6H),
-                ScriptedChatModel.envelope("needs_confirmation", "Proposed: add 6 h."));
+                ScriptedChatModel.toolCall("abc_add_timesheet_line", ADD_2H),
+                ScriptedChatModel.envelope("needs_confirmation", "Proposed: add 6 h and 2 h."));
 
-        assertThatThrownBy(() -> assistant.chat(DEMO, "Log 6 hours"))
+        assertThatThrownBy(() -> assistant.chat(DEMO, "Log 6 and 2 hours"))
                 .isInstanceOf(io.github.achulaprasanna.agentic.execution.TurnFailedException.class);
 
-        PendingAction unseen = assistant.actions("c1").get(0);
-        assertThat(unseen.status()).isEqualTo(ActionStatus.WITHDRAWN);
-        assertThatThrownBy(() -> assistant.confirmAction(DEMO, unseen.id(), null))
+        assertThat(assistant.actions("c1")).hasSize(2)
+                .extracting(PendingAction::status).containsOnly(ActionStatus.WITHDRAWN);
+        assertThatThrownBy(() -> assistant.confirmAction(DEMO, assistant.actions("c1").get(0).id(), null))
                 .isInstanceOfSatisfying(ActionNotOpenException.class,
                         e -> assertThat(e.reason()).isEqualTo(ActionNotOpenException.Reason.ALREADY_DECIDED));
     }
-}
 
+    // ---- change sets: several changes in one request ----
+
+    static final String ADD_2H = """
+            {"timesheetId": "50002", "projectId": "30123", "taskName": "Testing", "hours": 2}""";
+    static final String SUBMIT = """
+            {"timesheetId": "50002"}""";
+    static final String[] ADD_6H_CALL = {"abc_add_timesheet_line", ADD_6H};
+    static final String[] ADD_2H_CALL = {"abc_add_timesheet_line", ADD_2H};
+    static final String[] SUBMIT_CALL = {"abc_submit_timesheet", SUBMIT};
+
+    /** One request, one brief: the time agent proposes the given changes in this order. */
+    private AssistantReply proposeSet(String[]... calls) {
+        model("default").plan("""
+                {"agentName": "timesheet-agent", "arguments": {"task": "make these changes to 50002"}}""",
+                """
+                {"agentName": "done", "arguments": {"response": "Please confirm the changes."}}""");
+        List<dev.langchain4j.data.message.AiMessage> replies = new java.util.ArrayList<>();
+        for (String[] call : calls) {
+            replies.add(ScriptedChatModel.toolCall(call[0], call[1]));
+        }
+        replies.add(ScriptedChatModel.envelope("needs_confirmation", "Proposed " + calls.length + " changes."));
+        model("fast").specialist(replies.toArray(dev.langchain4j.data.message.AiMessage[]::new));
+        return assistant.chat(DEMO, "Log 6 h on Design and 2 h on Testing, then submit my time sheet");
+    }
+
+    private static List<String> ids(List<PendingAction> actions) {
+        return actions.stream().map(PendingAction::id).toList();
+    }
+
+    private String status(String timesheetId) {
+        return gateway().getTimesheet(DEMO.user(), timesheetId).orElseThrow().status();
+    }
+
+    @Test
+    void theChangesOfOneRequestAreOneSetConfirmedTogetherAndRunInOrder() throws Exception {
+        start(Map.of());
+        int before = lines("50002");
+
+        AssistantReply proposal = proposeSet(ADD_6H_CALL, ADD_2H_CALL, SUBMIT_CALL);
+
+        List<PendingAction> set = proposal.proposedActions();
+        assertThat(set).extracting(PendingAction::position).containsExactly(1, 2, 3);
+        assertThat(set).extracting(PendingAction::changeSetId).containsOnly(set.get(0).changeSetId());
+        assertThat(set).extracting(PendingAction::status).containsOnly(ActionStatus.PROPOSED);
+        assertThat(lines("50002")).as("nothing written by the proposals").isEqualTo(before);
+
+        AssistantReply confirmed = decided("All three changes were made.",
+                () -> assistant.confirmActions(DEMO, ids(set), null));
+
+        // in order, and the set's own writes did not make its later changes look stale
+        assertThat(lines("50002")).isEqualTo(before + 2);
+        assertThat(status("50002")).isEqualTo("SUBMITTED");
+        assertThat(assistant.actions("c1")).extracting(PendingAction::status).containsOnly(ActionStatus.EXECUTED);
+        assertThat(confirmed.answer()).isEqualTo("All three changes were made.");
+        // one confirmation turn, one outcome message listing every change
+        assertThat(userText(last(model("default").requests())))
+                .contains("The user's decision: confirmed", "1. Add 6 h", "2. Add 2 h", "3. ")
+                .containsPattern("(?s)result: EXECUTED.*result: EXECUTED.*result: EXECUTED");
+    }
+
+    @Test
+    void dataChangedByAnotherBeforeTheConfirmationRunsNothingOfTheSet() throws Exception {
+        start(Map.of());
+        List<PendingAction> set = proposeSet(ADD_6H_CALL, ADD_2H_CALL, SUBMIT_CALL).proposedActions();
+        gateway().addTimesheetLine(DEMO.user(), "50002", "30123", "Elsewhere", 1); // someone else, meanwhile
+        int before = lines("50002");
+
+        decided("The time sheet changed meanwhile; nothing was changed.",
+                () -> assistant.confirmActions(DEMO, ids(set), null));
+
+        assertThat(lines("50002")).isEqualTo(before);
+        assertThat(status("50002")).isEqualTo("DRAFT");
+        assertThat(ids(set)).extracting(id -> ctx.getBean(ActionService.class).find(id).orElseThrow().status())
+                .containsExactly(ActionStatus.STALE, ActionStatus.SKIPPED, ActionStatus.SKIPPED);
+        assertThat(userText(last(model("default").requests())))
+                .contains("result: STALE", "result: SKIPPED", "change 1 of the same set was not carried out");
+    }
+
+    @Test
+    void aChangeThatFailsStopsTheChangesAfterIt() throws Exception {
+        start(Map.of());
+        // submitted first, so adding hours to it afterwards fails
+        List<PendingAction> set = proposeSet(SUBMIT_CALL, ADD_6H_CALL, ADD_2H_CALL).proposedActions();
+        int before = lines("50002");
+
+        decided("The time sheet was submitted; the hours were not added.",
+                () -> assistant.confirmActions(DEMO, ids(set), null));
+
+        assertThat(status("50002")).isEqualTo("SUBMITTED");
+        assertThat(lines("50002")).isEqualTo(before);
+        assertThat(ids(set)).extracting(id -> ctx.getBean(ActionService.class).find(id).orElseThrow().status())
+                .containsExactly(ActionStatus.EXECUTED, ActionStatus.FAILED, ActionStatus.SKIPPED);
+    }
+
+    @Test
+    void changesLeftOutOfTheConfirmationAreCancelledAndNeverRun() throws Exception {
+        start(Map.of());
+        List<PendingAction> set = proposeSet(ADD_6H_CALL, ADD_2H_CALL, SUBMIT_CALL).proposedActions();
+        int before = lines("50002");
+
+        decided("6 h added and the time sheet submitted; the 2 h were left out.",
+                () -> assistant.confirmActions(DEMO, List.of(set.get(0).id(), set.get(2).id()), null));
+
+        assertThat(lines("50002")).isEqualTo(before + 1);
+        assertThat(status("50002")).isEqualTo("SUBMITTED");
+        PendingAction leftOut = ctx.getBean(ActionService.class).find(set.get(1).id()).orElseThrow();
+        assertThat(leftOut.status()).isEqualTo(ActionStatus.CANCELLED);
+        assertThat(leftOut.outcome()).contains("left out");
+        assertThat(userText(last(model("default").requests()))).contains("2. Add 2 h", "result: CANCELLED");
+    }
+
+    @Test
+    void cancelOnTheCardCancelsTheWholeSet() throws Exception {
+        start(Map.of());
+        List<PendingAction> set = proposeSet(ADD_6H_CALL, ADD_2H_CALL).proposedActions();
+        int before = lines("50002");
+
+        decided("OK, nothing was changed.", () -> assistant.cancelAction(DEMO, set.get(0).id(), null));
+
+        assertThat(assistant.actions("c1")).extracting(PendingAction::status).containsOnly(ActionStatus.CANCELLED);
+        assertThat(lines("50002")).isEqualTo(before);
+        assertThat(userText(last(model("default").requests())))
+                .contains("The user's decision: cancelled", "1. Add 6 h", "2. Add 2 h");
+        assertThatThrownBy(() -> assistant.confirmAction(DEMO, set.get(1).id(), null))
+                .isInstanceOf(ActionNotOpenException.class);
+    }
+
+    @Test
+    void theSameChangeProposedTwiceInATurnIsOneChange() {
+        start(Map.of());
+
+        AssistantReply reply = proposeSet(ADD_6H_CALL, ADD_6H_CALL);
+
+        assertThat(reply.proposedActions()).hasSize(1);
+        assertThat(toolResults(last(model("fast").requests()))).last().asString()
+                .contains("already proposed", reply.proposedActions().get(0).id());
+    }
+
+    @Test
+    void briefsInOneTurnShareOneSetAndTheNextTurnsProposalSupersedesIt() {
+        start(Map.of());
+        // the supervisor briefs the time agent twice in one turn, one change each time
+        model("default").plan("""
+                {"agentName": "timesheet-agent", "arguments": {"task": "add 6 h"}}""", """
+                {"agentName": "timesheet-agent", "arguments": {"task": "add 2 h"}}""", """
+                {"agentName": "done", "arguments": {"response": "Please confirm both."}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_add_timesheet_line", ADD_6H),
+                ScriptedChatModel.envelope("needs_confirmation", "Proposed: add 6 h."),
+                ScriptedChatModel.toolCall("abc_add_timesheet_line", ADD_2H),
+                ScriptedChatModel.envelope("needs_confirmation", "Proposed: add 2 h."));
+
+        List<PendingAction> first = assistant.chat(DEMO, "Log 6 h on Design and 2 h on Testing").proposedActions();
+
+        assertThat(first).extracting(PendingAction::position).containsExactly(1, 2);
+        assertThat(first).extracting(PendingAction::changeSetId).containsOnly(first.get(0).changeSetId());
+
+        // the supervisor's context shows the open set as one group, in order
+        model("default").plan("""
+                {"agentName": "done", "arguments": {"response": "They are waiting for your confirmation."}}""");
+        assistant.chat(DEMO, "What is waiting?");
+        assertThat(systemText(last(model("default").requests())))
+                .contains("Proposed together at", "1. action " + first.get(0).id() + ": Add 6 h",
+                        "2. action " + first.get(1).id() + ": Add 2 h");
+
+        List<PendingAction> next = proposeSet(SUBMIT_CALL).proposedActions();
+
+        assertThat(next).singleElement().extracting(PendingAction::changeSetId)
+                .isNotEqualTo(first.get(0).changeSetId());
+        assertThat(ids(first)).extracting(id -> ctx.getBean(ActionService.class).find(id).orElseThrow().status())
+                .containsOnly(ActionStatus.SUPERSEDED);
+    }
+
+    @Test
+    void newChangesAreBoundedByTheSetSizeNotByTheLookupBudget() {
+        start(Map.of("agentic.tools.max-calls", "1", "agentic.actions.max-changes", "2"));
+
+        AssistantReply reply = proposeSet(ADD_6H_CALL, ADD_2H_CALL, SUBMIT_CALL);
+
+        // two new changes despite a budget of one call; the third is over the set size and refused
+        assertThat(reply.proposedActions()).extracting(PendingAction::toolName)
+                .containsExactly("abc_add_timesheet_line", "abc_add_timesheet_line");
+        assertThat(toolResults(last(model("fast").requests()))).last().asString()
+                .contains("too_many_changes", "At most 2 changes");
+    }
+
+    @Test
+    void afterAConfirmationTheSupervisorCanProposeTheRequestsNextStep() throws Exception {
+        start(Map.of());
+        PendingAction add = proposeSet(ADD_6H_CALL).proposedActions().get(0);
+        // the confirmation turn: the outcome arrives, the supervisor briefs the time agent for the next step
+        model("default").plan("""
+                {"agentName": "timesheet-agent", "arguments": {"task": "submit 50002"}}""", """
+                {"agentName": "done", "arguments": {"response": "6 h added. Please confirm submitting 50002."}}""");
+        model("fast").specialist(
+                ScriptedChatModel.toolCall("abc_submit_timesheet", SUBMIT),
+                ScriptedChatModel.envelope("needs_confirmation", "Proposed: submit 50002."));
+
+        AssistantReply reply = assistant.confirmActions(DEMO, List.of(add.id()), null)
+                .result().get(10, TimeUnit.SECONDS);
+
+        assertThat(ctx.getBean(ActionService.class).find(add.id()).orElseThrow().status())
+                .isEqualTo(ActionStatus.EXECUTED);
+        assertThat(reply.proposedActions()).singleElement().satisfies(next -> {
+            assertThat(next.toolName()).isEqualTo("abc_submit_timesheet");
+            assertThat(next.status()).isEqualTo(ActionStatus.PROPOSED);
+            assertThat(next.changeSetId()).isNotEqualTo(add.changeSetId());
+        });
+        assertThat(status("50002")).as("proposed, not yet run").isEqualTo("DRAFT");
+    }
+}

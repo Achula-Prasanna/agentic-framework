@@ -273,8 +273,12 @@ public class AgenticSystemBuilder {
             return b.build();
         }
         int maxToolCalls = d.maxToolCalls() != null ? d.maxToolCalls() : toolRuntime.settings().maxToolCalls();
+        int maxCallsPerCall = 0;
         if (d.hasTools()) {
-            b.toolProvider(new AgentToolProvider(d.id(), toolRuntime, java.util.Set.copyOf(d.domains()), maxToolCalls));
+            AgentToolProvider tools = new AgentToolProvider(d.id(), toolRuntime, java.util.Set.copyOf(d.domains()),
+                    maxToolCalls);
+            maxCallsPerCall = tools.maxToolCallsPerCall();
+            b.toolProvider(tools);
             if (d.toolSearch()) {
                 b.toolSearchStrategy(new SimpleToolSearchStrategy());
             }
@@ -287,10 +291,11 @@ public class AgenticSystemBuilder {
         b.toolExecutionErrorHandler(ToolErrorHandlers.execution())
                 .toolArgumentsErrorHandler(ToolErrorHandlers.arguments())
                 .hallucinatedToolNameStrategy(ToolErrorHandlers.hallucinatedToolName())
-                // backstop only: the data-tool budget is enforced gracefully per call by GuardedToolExecutor, which
-                // leaves round trips to read the refusal and answer; each skill may take one round trip to
-                // activate. LangChain4j throws past this.
-                .maxToolCallingRoundTrips(maxToolCalls + d.skills().size() + 2);
+                // backstop only: the tool budget is enforced gracefully per call (GuardedToolExecutor,
+                // ProposingToolExecutor), which leaves round trips to read the refusal and answer; new changes are
+                // bounded by the change-set size; each skill may take one round trip to activate. LangChain4j throws
+                // past this.
+                .maxToolCallingRoundTrips(maxCallsPerCall + d.skills().size() + 2);
         return b.build();
     }
 

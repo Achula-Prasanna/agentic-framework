@@ -5,8 +5,11 @@ import io.github.achulaprasanna.agentic.memory.EntityRegister;
 import io.github.achulaprasanna.agentic.memory.TurnFormat;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -78,15 +81,29 @@ public final class BuiltInContextContributors {
     }
 
     /**
-     * The conversation's latest proposed changes and what became of them, newest first, so the supervisor knows
-     * whether a confirmation is still open. A change is confirmed only with the confirmation button, never in chat.
+     * The conversation's latest proposed changes and what became of them, one group per change set, newest set first,
+     * so the supervisor knows what was done and whether a confirmation is still open. A change is confirmed only with
+     * the confirmation button, never in chat.
      */
     public static ContextContributor pendingActions() {
-        return named("pendingActions", ctx -> ctx.actions().isEmpty()
-                ? null
-                : ctx.actions().stream()
-                        .map(a -> "action " + a.id() + ": " + a.summary() + " (" + state(a, ctx) + ")")
-                        .collect(Collectors.joining("\n")));
+        return named("pendingActions", ctx -> ctx.actions().isEmpty() ? null : changeSets(ctx));
+    }
+
+    static String changeSets(ConversationContext ctx) {
+        Map<String, List<PendingAction>> bySet = ctx.actions().stream().collect(
+                Collectors.groupingBy(PendingAction::changeSetId, LinkedHashMap::new, Collectors.toList()));
+        return bySet.values().stream()
+                .map(changes -> {
+                    List<PendingAction> ordered = changes.stream()
+                            .sorted(Comparator.comparingInt(PendingAction::position)).toList();
+                    String proposedAt = ordered.get(0).proposedAt().atZone(ctx.now().getZone()).toLocalTime()
+                            .withSecond(0).withNano(0).toString();
+                    return "Proposed together at " + proposedAt + ":\n" + ordered.stream()
+                            .map(a -> "  " + a.position() + ". action " + a.id() + ": " + a.summary()
+                                    + " (" + state(a, ctx) + ")")
+                            .collect(Collectors.joining("\n"));
+                })
+                .collect(Collectors.joining("\n"));
     }
 
     static String state(PendingAction a, ConversationContext ctx) {
@@ -99,6 +116,7 @@ public final class BuiltInContextContributors {
             case CANCELLED -> "cancelled by the user";
             case EXPIRED -> "expired without confirmation";
             case SUPERSEDED -> "replaced by a newer proposal";
+            case SKIPPED -> "not run" + detail(a);
             case WITHDRAWN -> "withdrawn: the reply proposing it never reached the user";
         };
     }

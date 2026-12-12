@@ -5,7 +5,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The tool-call budget of one agent call ({@code limits.maxToolCalls} or {@code agentic.tools.max-calls}), shared by
- * all its tools, including proposals and page reads. Past the budget a tool is not run, and the model is told to
+ * all its tools, including page reads. A proposal that records a new change doesn't use it (see
+ * {@code ProposingToolExecutor}). Past the budget a tool is not run, and the model is told to
  * answer with what it has.
  */
 final class ToolCallBudget {

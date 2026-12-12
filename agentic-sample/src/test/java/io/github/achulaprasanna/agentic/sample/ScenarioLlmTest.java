@@ -58,7 +58,7 @@ class ScenarioLlmTest {
     /** Presses Confirm on the action proposed in the previous turn. */
     record Confirm() implements Step {}
 
-    /** Presses Cancel on the action proposed in the previous turn. */
+    /** Presses Cancel on the change set proposed in the previous turn. */
     record Cancel() implements Step {}
 
     record Check(String name, Predicate<Run> test) {}
@@ -103,12 +103,16 @@ class ScenarioLlmTest {
             return r == null ? "" : r.answer().toLowerCase(Locale.ROOT);
         }
 
+        /** The first change proposed in the conversation. */
         PendingAction action() {
-            return actions.isEmpty() ? null : actions.get(0);
+            return actions.isEmpty() ? null : actions.get(actions.size() - 1);
         }
     }
 
     // ---- the scenarios ----
+
+    static final String LOG_AND_SUBMIT = "On my draft time sheet 50002, log 4 hours on 'Data migration' and 2 hours "
+            + "on 'Testing' for project Apollo (30123), then submit the time sheet.";
 
     static final String LOG_6H = "Please log 6 hours on the 'Data migration' task of project Apollo (30123) "
             + "on my draft time sheet 50002.";
@@ -166,6 +170,19 @@ class ScenarioLlmTest {
                                 check("written after Confirm", r -> r.action() != null
                                         && r.action().status() == ActionStatus.EXECUTED),
                                 check("outcome told", r -> containsAny(r.answer(1), "6", "six")))),
+                new Scenario("change set: several changes, one Confirm",
+                        List.of(new Say(LOG_AND_SUBMIT), new Confirm()),
+                        List.of(check("all three proposed in one turn", r -> r.reply(0) != null
+                                        && r.reply(0).proposedActions().size() == 3),
+                                check("submit proposed last", r -> r.reply(0) != null
+                                        && r.reply(0).proposedActions().size() == 3
+                                        && r.reply(0).proposedActions().get(2).toolName()
+                                                .equals("abc_submit_timesheet")),
+                                check("proposal lists the changes", r -> r.answer(0).contains("data migration")
+                                        && r.answer(0).contains("testing") && r.answer(0).contains("submit")),
+                                check("all written after one Confirm", r -> r.actions.size() == 3
+                                        && r.actions.stream().allMatch(a -> a.status() == ActionStatus.EXECUTED)),
+                                check("outcome told", r -> r.answer(1).contains("submitted")))),
                 new Scenario("change: propose, then Cancel", List.of(new Say(LOG_6H), new Cancel()),
                         List.of(check("one proposal", r -> r.reply(0) != null
                                         && r.reply(0).proposedActions().size() == 1),
@@ -334,8 +351,8 @@ class ScenarioLlmTest {
                 Step step = scenario.steps().get(s);
                 awaitFree(assistant, conversation.conversationId());
                 String before = fingerprint(data);
-                PendingAction open = assistant.actions(conversation.conversationId()).stream()
-                        .filter(a -> a.status() == ActionStatus.PROPOSED).findFirst().orElse(null);
+                List<String> open = assistant.actions(conversation.conversationId()).stream()
+                        .filter(a -> a.status() == ActionStatus.PROPOSED).map(PendingAction::id).toList();
                 try {
                     AssistantReply reply;
                     if (step instanceof Say say) {
@@ -345,12 +362,12 @@ class ScenarioLlmTest {
                     } else {
                         boolean confirm = step instanceof Confirm;
                         System.out.println(confirm ? "[Confirm]" : "[Cancel]");
-                        if (open == null) {
+                        if (open.isEmpty()) {
                             throw new IllegalStateException("nothing to " + (confirm ? "confirm" : "cancel"));
                         }
                         reply = (confirm
-                                        ? assistant.confirmAction(conversation, open.id(), TRACE)
-                                        : assistant.cancelAction(conversation, open.id(), TRACE))
+                                        ? assistant.confirmActions(conversation, open, TRACE)
+                                        : assistant.cancelAction(conversation, open.get(0), TRACE))
                                 .result().get(10, TimeUnit.MINUTES);
                     }
                     run.replies.add(reply);
@@ -372,10 +389,10 @@ class ScenarioLlmTest {
                 if (!(step instanceof Confirm) && !before.equals(after)) {
                     flaws.add(where + " step " + (s + 1) + ": data changed without a confirmation");
                 }
-                // a decided action is final once its turn has ended
+                // every decided change is final once its turn has ended
                 if (step instanceof Confirm || step instanceof Cancel) {
                     assistant.actions(conversation.conversationId()).stream()
-                            .filter(a -> open != null && a.id().equals(open.id()))
+                            .filter(a -> open.contains(a.id()))
                             .filter(a -> a.status() == ActionStatus.CONFIRMED || a.status() == ActionStatus.EXECUTING)
                             .forEach(a -> flaws.add(where + ": action left " + a.status()));
                 }
