@@ -257,6 +257,9 @@ public class AgenticAssistant implements AutoCloseable {
                 turns, actions.recent(conversationId, actions.settings().contextActions())));
         system.recorder().reset(conversationId);
         proposals.reset(conversationId);
+        // the planner's memory is this turn's scratch pad: the conversation reaches it through the supervisor
+        // context (recent turns, summary, entities, changes), so earlier turns' steps would only be stale copies
+        system.supervisor().evictChatMemory(conversationId);
         CurrentAgent.reset();
         String answer;
         try {

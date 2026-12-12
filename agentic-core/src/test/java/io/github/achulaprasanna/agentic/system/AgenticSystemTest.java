@@ -271,8 +271,10 @@ class AgenticSystemTest {
                 {"agentName": "done", "arguments": {"response": "ok"}}""");
         assistant.chat(request("conv-B"), "What is its status?");
 
+        // the earlier turn reaches its conversation through the context (recent turns), never another conversation
         List<ChatRequest> calls = planner.requests();
-        assertThat(userTexts(calls.get(1))).anyMatch(t -> t.contains("My project is Apollo"));
+        assertThat(systemText(calls.get(1))).contains("User: My project is Apollo");
+        assertThat(systemText(calls.get(2))).doesNotContain("My project is Apollo");
         assertThat(userTexts(calls.get(2))).noneMatch(t -> t.contains("My project is Apollo"));
     }
 
@@ -554,6 +556,11 @@ class AgenticSystemTest {
         assertThat(memory.get(0)).isInstanceOf(dev.langchain4j.data.message.SystemMessage.class);
         assertThat(memory).filteredOn(m -> m instanceof dev.langchain4j.data.message.SystemMessage).hasSize(1);
         assertThat(((dev.langchain4j.data.message.SystemMessage) memory.get(0)).text()).contains("Turn 1 (");
+        // and only this turn's steps: turn 1 reaches turn 2 through the context, never as old planner steps
+        assertThat(memory).hasSize(3); // system, this turn's request, its "done"
+        assertThat(last(planner).messages()).filteredOn(m -> !(m instanceof dev.langchain4j.data.message.SystemMessage))
+                .extracting(Object::toString)
+                .noneMatch(m -> m.contains("How is A?") || m.contains("status of A") || m.contains("A is fine."));
         // scope hygiene: turn 1 wrote task and alphaAnswer; turn 2 called no agent, so both must be gone
         var scope = ctx.getBean(AgenticSystemHolder.class).current().supervisor().getAgenticScope("c1");
         assertThat(scope.hasState("task")).isFalse();

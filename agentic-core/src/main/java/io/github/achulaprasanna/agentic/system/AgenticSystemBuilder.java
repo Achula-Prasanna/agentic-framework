@@ -153,8 +153,9 @@ public class AgenticSystemBuilder {
                 // plans are checked for shape and sent back once if invalid (LangChain4j has no hook for this)
                 .chatModel(new PlanCheckingChatModel(models.chatModel(supervisorDef.model()), plannerNames(subDefs),
                         planRepairPrompt))
-                // planning scratch only (conversation continuity comes from the supervisor context): a small token
-                // window, system message kept first because the planner's system prompt changes every turn
+                // planning scratch for one turn only, cleared when the next turn starts (AgenticAssistant): the
+                // conversation reaches the planner through the supervisor context. System message kept first because
+                // the planner's system prompt changes every turn
                 .chatMemoryProvider(memoryId -> TokenWindowChatMemory.builder()
                         .id(memoryId)
                         .maxTokens(memory.plannerMaxTokens(), tokenEstimator)

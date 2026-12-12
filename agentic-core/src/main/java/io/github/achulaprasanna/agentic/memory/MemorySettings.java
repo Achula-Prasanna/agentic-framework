@@ -6,8 +6,8 @@ import java.time.Duration;
  * @param recentTurns      turns shown verbatim to the supervisor ({@code agentic.memory.recent-turns}); older ones are
  *                         folded into the rolling summary
  * @param summaryMaxTokens size the summary is asked to stay within ({@code agentic.memory.summary-max-tokens})
- * @param plannerMaxTokens token window of the supervisor's own planning memory
- *                         ({@code agentic.memory.planner-max-tokens})
+ * @param plannerMaxTokens token window of the supervisor's own planning memory within one turn; it is cleared when
+ *                         the next turn starts ({@code agentic.memory.planner-max-tokens})
  * @param idleTimeout      a conversation without a turn for this long is released from memory
  *                         ({@code agentic.memory.idle-timeout}); {@link Duration#ZERO} keeps conversations until
  *                         {@code AgenticAssistant.endConversation} is called

@@ -158,7 +158,11 @@ Considered but not used:
    clears `task` and every definition's `outputKey` (§8.9).*
 8. **Memory window vs. delegation steps.** The planner's memory holds its own JSON steps. A turn with two
    delegations uses about six messages, so `max-messages=20` covers roughly the last three turns. *Resolved in Phase 2 step 6: the planner
-   memory is a token window (`agentic.memory.planner-max-tokens`) and continuity comes from the memory layers.*
+   memory is a token window (`agentic.memory.planner-max-tokens`) and continuity comes from the memory layers.
+   Revised 2026-12-12: the planner memory is cleared at the start of every turn. A host's AI log showed that once the
+   window grew to 8,000 tokens, earlier turns' steps (old requests, old replies, old outcome messages) filled it on
+   every call: about 5,000 tokens of stale copies per supervisor call, and requests that looked current to the model.
+   The conversation reaches the planner only through the supervisor context.*
 9. **System prompts go through LangChain4j's `PromptTemplate`**, so a literal `{{x}}` in an agent prompt would
    be read as a variable. The validator rejects leftover `{{` after includes are resolved.
 10. **The LLM sees agent ids with a suffix** such as `project-specialist$0`, which LangChain4j assigns. It
@@ -280,7 +284,7 @@ limitation 6.7.
 | Agent cards | descriptions from the definition files | on hot reload |
 | `supervisorContext` | the supervisor definition's body, used as a **template**, rendered per turn with policy text and data blocks | every turn |
 | `request` | the user's message, unchanged | every turn |
-| Planner memory | this turn's steps plus a small token window of earlier steps, system message kept first | every step |
+| Planner memory | this turn's steps only, cleared when the next turn starts; system message kept first | every step |
 | Last response | the specialist's `specialist-response-v1` envelope | every step |
 
 Data blocks, each labelled as data and never as instructions: user (name, locale, timezone, **today's date**, so
@@ -346,7 +350,7 @@ for budgeting.
 | `agentic.memory.recent-turns` | `6` (trimmed by the budget) |
 | `agentic.memory.summary-max-tokens` | `400` |
 | `agentic.memory.summary-model` | `default` |
-| `agentic.memory.planner-max-tokens` | `8000`: the supervisor's memory within a turn, holding every reply of the turn |
+| `agentic.memory.planner-max-tokens` | `8000`: the supervisor's memory within a turn, holding every reply of the turn (cleared when a turn starts) |
 | `agentic.envelope.max-tokens` | `1500` |
 | `agentic.tools.max-result-tokens` | `2000` (per tool, overridable in tool metadata) |
 | `limits.maxToolCalls` (definition front matter) | `5` |

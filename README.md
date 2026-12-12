@@ -173,7 +173,7 @@ if it exists.
 | `agentic.memory.recent-turns` | `6` | turns the supervisor sees word for word |
 | `agentic.memory.summary-max-tokens` | `400` | size of the running summary of older turns |
 | `agentic.memory.summary-model` | `default` | model profile that writes the summary |
-| `agentic.memory.planner-max-tokens` | `8000` | the supervisor's memory within one turn (all findings of the turn) |
+| `agentic.memory.planner-max-tokens` | `8000` | the supervisor's memory within one turn (all findings of the turn; cleared when the next turn starts) |
 | `agentic.memory.idle-timeout` | `2h` | release an idle conversation; `0` = only on `endConversation` |
 | `agentic.envelope.max-tokens` | `1500` | size limit of one specialist reply |
 | `agentic.envelope.repair-retries` | `2` | times one reply may be sent back (repair, grounding, look-up reminder) |
